@@ -50,13 +50,15 @@ WATCHED_DIRS = ["/tmp", "/var/tmp", "/root", "/etc", "/opt", "/dev/shm"]
 
 # Known-benign paths that package managers write to during normal operation
 BENIGN_PATH_PATTERNS = [
-    "/.npm/_cacache/",      # npm package cache
-    "/.npm/_logs/",         # npm log files
-    "/.npm/_update-notifier", # npm update checker
-    "/.cache/pip/",         # pip cache
-    "/.cache/uv/",          # uv cache
-    "/var/cache/",          # apt/system cache
-    "/.config/configstore/", # npm config store
+    "/.npm/_cacache/",          # npm package cache
+    "/.npm/_logs/",             # npm log files
+    "/.npm/_update-notifier",   # npm update checker
+    "/node-compile-cache/",     # Node.js v22+ compile cache in /tmp
+    "/.depguard_pre_execs",     # our own baseline file
+    "/.cache/pip/",             # pip cache
+    "/.cache/uv/",              # uv cache
+    "/var/cache/",              # apt/system cache
+    "/.config/configstore/",    # npm config store
 ]
 
 # npm registries we expect to see in network traffic
