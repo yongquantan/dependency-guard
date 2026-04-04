@@ -101,9 +101,17 @@ def classify_diff(diff_report: Dict[str, Any], package_name: str, ecosystem: str
         script_contents="\n\n".join(script_contents) if script_contents else "(none found)",
     )
 
-    sys.stderr.write("[dep-guard] Sending {} signal(s) to {} for classification...\n".format(
-        len(signals or []), MODEL))
-    sys.stderr.flush()
+    # Progress is optional — caller may or may not pass it
+    try:
+        from progress import DepGuardProgress
+        _progress = DepGuardProgress("llm-classify")
+    except ImportError:
+        _progress = None
+
+    if _progress:
+        ctx = _progress.status("Classifying {} signal(s) via {}...".format(len(signals or []), MODEL))
+    else:
+        ctx = None
 
     payload = json.dumps({
         "model": MODEL,
@@ -122,22 +130,29 @@ def classify_diff(diff_report: Dict[str, Any], package_name: str, ecosystem: str
     )
 
     try:
+        if ctx:
+            ctx.__enter__()
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read())
             text = data["content"][0]["text"]
-            # Robust JSON extraction: find first { and last }
             start = text.find("{")
             end = text.rfind("}")
             if start != -1 and end != -1 and end > start:
                 result = json.loads(text[start:end + 1])
-                sys.stderr.write("[dep-guard] LLM verdict: {} (confidence: {})\n".format(
-                    result.get("verdict", "?"), result.get("confidence", "?")))
-                sys.stderr.flush()
+                if ctx:
+                    ctx.__exit__(None, None, None)
+                if _progress:
+                    _progress.done("LLM verdict: {} (confidence: {})".format(
+                        result.get("verdict", "?"), result.get("confidence", "?")))
                 return result
+            if ctx:
+                ctx.__exit__(None, None, None)
             return {"verdict": "unknown", "error": "Could not parse LLM response", "raw": text[:200]}
     except Exception as e:
-        sys.stderr.write("[dep-guard] LLM classification failed: {}\n".format(e))
-        sys.stderr.flush()
+        if ctx:
+            ctx.__exit__(None, None, None)
+        if _progress:
+            _progress.error("LLM classification failed: {}".format(e))
         return {"verdict": "unknown", "error": str(e)}
 
 

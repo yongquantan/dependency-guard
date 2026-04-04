@@ -41,7 +41,7 @@ fi
 
 # Layer 2: Run install in Modal sandbox
 # Show progress on stderr (tee to log), capture stdout as JSON result
-RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/sandbox.py" 2> >(tee -a "$LOG_DIR/errors.log" >&2))
+RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/sandbox.py")
 
 if [ -z "$RESULT" ]; then
     echo '{"systemMessage":"⚠️ DepGuard: Sandbox produced no output. Proceeding with caution."}'

@@ -34,54 +34,50 @@ from llm_classify import classify_diff
 LOG_DIR = Path.home() / ".dep-guard" / "logs"
 
 
-def _log(msg):
-    sys.stderr.write("[dep-guard] {}\n".format(msg))
-    sys.stderr.flush()
-
-
 def main():
+    from progress import DepGuardProgress
+
     input_data = json.load(sys.stdin)
     command = input_data.get("tool_input", {}).get("command", "")
     session_id = input_data.get("session_id", "unknown_{}".format(os.getpid()))
     cwd = input_data.get("cwd", os.getcwd())
+    log_dir = str(LOG_DIR)
 
-    start = time.time()
+    progress = DepGuardProgress("pipeline", log_dir)
     packages = parse_install_command(command)
     pkg_names = [p["name"] for p in packages] if packages else ["(unparsed)"]
-    _log("Pipeline started: {}".format(", ".join(pkg_names)))
+    progress.info("Pipeline: {}".format(", ".join(pkg_names)))
 
-    # Determine ecosystem even if specific packages weren't parsed
     ecosystem = "npm" if any(pm in command for pm in ["npm", "yarn", "pnpm", "bun"]) else "pypi"
 
     if not packages:
-        _log("WARNING: Could not parse packages from: {}".format(command))
-        _log("Running sandbox analysis anyway (fail-safe mode)")
+        progress.warn("Could not parse packages — running sandbox anyway (fail-safe)")
 
     # --- Layer 1: Reputation gating (fast, cheap) ---
-    _log("Layer 1: Checking reputation via Socket.dev...")
     blocked = []
     warnings = []
-    for pkg in packages:
-        result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
+    with progress.status("Layer 1: Checking reputation via Socket.dev..."):
+        for pkg in packages:
+            result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
 
-        if result.get("error"):
-            if result.get("blocked"):
-                blocked.append("{}: {}".format(pkg["name"], result["error"]))
-            else:
-                warnings.append("{}: {}".format(pkg["name"], result["error"]))
-            continue
+            if result.get("error"):
+                if result.get("blocked"):
+                    blocked.append("{}: {}".format(pkg["name"], result["error"]))
+                else:
+                    warnings.append("{}: {}".format(pkg["name"], result["error"]))
+                continue
 
-        if result.get("critical_alerts"):
-            blocked.append("{}: {} critical alert(s)".format(
-                pkg["name"], len(result["critical_alerts"])
-            ))
-        elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
-            blocked.append("{}: score {}/{} threshold".format(
-                pkg["name"], result["score"], SCORE_THRESHOLD
-            ))
+            if result.get("critical_alerts"):
+                blocked.append("{}: {} critical alert(s)".format(
+                    pkg["name"], len(result["critical_alerts"])
+                ))
+            elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
+                blocked.append("{}: score {}/{} threshold".format(
+                    pkg["name"], result["score"], SCORE_THRESHOLD
+                ))
 
     if blocked:
-        _log("Layer 1: BLOCKED — {}".format("; ".join(blocked)))
+        progress.error("Layer 1: Blocked — {}".format("; ".join(blocked)))
         reason = "Dependency Guard blocked install:\n" + "\n".join(
             "  - {}".format(b) for b in blocked
         )
@@ -93,11 +89,11 @@ def main():
             }
         }
         json.dump(output, sys.stdout)
-        _write_audit(session_id, command, packages, "denied_reputation", {}, None, start)
+        progress.result("deny")
+        _write_audit(session_id, command, packages, "denied_reputation", {}, None, progress._start)
         sys.exit(0)
 
-    # --- Layer 2: Modal sandbox analysis (the main event) ---
-    _log("Layer 1: Passed. Layer 2: Running sandbox analysis...")
+    progress.done("Layer 1: Reputation passed")
     sandbox_result = run_in_sandbox(command, cwd, ecosystem)
     decision = sandbox_result.get("decision", "allow")
     reason = sandbox_result.get("reason", "")
@@ -113,13 +109,14 @@ def main():
             "Ask the user if they want to proceed without sandbox protection."
         )
         json.dump({"systemMessage": msg}, sys.stdout)
-        _write_audit(session_id, command, packages, "modal_not_configured", {}, None, start)
+        progress.result("warn", "Modal not configured")
+        _write_audit(session_id, command, packages, "modal_not_configured", {}, None, progress._start)
         sys.exit(0)
 
     # --- Layer 3: LLM classification (only if sandbox found signals) ---
     llm_verdict = None
     if signals and os.environ.get("DEP_GUARD_SKIP_LLM", "") != "1":
-        _log("Layer 2: {} signal(s) found. Layer 3: Running LLM classification...".format(len(signals)))
+        progress.info("Layer 2: {} signal(s). Layer 3: LLM classification...".format(len(signals)))
         pkg_name = packages[0]["name"] if packages else "unknown"
         llm_verdict = classify_diff(diff_report, pkg_name, ecosystem, signals=signals)
 
@@ -135,7 +132,7 @@ def main():
             )
 
     # --- Output decision ---
-    _log("Final decision: {} ({:.1f}s total)".format(decision.upper(), time.time() - start))
+    progress.result(decision)
     if decision == "deny":
         output = {
             "hookSpecificOutput": {
@@ -150,7 +147,7 @@ def main():
     # else: allow — no output
 
     # --- Audit log ---
-    _write_audit(session_id, command, packages, decision, sandbox_result, llm_verdict, start)
+    _write_audit(session_id, command, packages, decision, sandbox_result, llm_verdict, progress._start)
     sys.exit(0)
 
 
@@ -160,7 +157,7 @@ def _write_audit(session_id, command, packages, decision, sandbox_result, llm_ve
     audit_file = LOG_DIR / "audit_{}_{}.json".format(session_id, int(time.time()))
     audit_file.write_text(json.dumps({
         "timestamp": time.time(),
-        "elapsed_seconds": round(time.time() - start, 1),
+        "elapsed_seconds": round(time.monotonic() - start, 1),
         "command": command,
         "packages": [p["name"] for p in packages] if packages else ["unknown"],
         "decision": decision,

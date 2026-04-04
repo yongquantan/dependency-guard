@@ -258,23 +258,25 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
             "modal_not_configured": True,
         }
 
-    def _log(msg):
-        sys.stderr.write("[dep-guard] {}\n".format(msg))
-        sys.stderr.flush()
+    from progress import DepGuardProgress
 
-    start = time.time()
-    _log("Connecting to Modal...")
-    app = modal.App.lookup("depguard", create_if_missing=True)
+    log_dir = os.environ.get("DEP_GUARD_LOG_DIR",
+        os.path.join(os.path.expanduser("~"), ".dep-guard", "logs"))
+    progress = DepGuardProgress("sandbox-analysis", log_dir)
 
-    _log("Building sandbox image ({})...".format(ecosystem))
-    image = _build_image(ecosystem)
+    with progress.status("Connecting to Modal..."):
+        app = modal.App.lookup("depguard", create_if_missing=True)
 
-    _log("Spawning sandbox container...")
-    sb = modal.Sandbox.create(
-        app=app, image=image, timeout=SANDBOX_TIMEOUT,
-        block_network=False,  # observe, don't block
-        workdir="/workspace",
-    )
+    with progress.status("Building sandbox image ({})...".format(ecosystem)):
+        image = _build_image(ecosystem)
+
+    with progress.status("Spawning sandbox container..."):
+        sb = modal.Sandbox.create(
+            app=app, image=image, timeout=SANDBOX_TIMEOUT,
+            block_network=False,  # observe, don't block
+            workdir="/workspace",
+        )
+    progress.done("Sandbox ready")
 
     try:
         # Sync project lockfiles into sandbox
@@ -291,26 +293,27 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
                 sb.filesystem.copy_from_local(local, f"/workspace/{f}")
                 copied.append(f)
         if copied:
-            _log("Copied into sandbox: {}".format(", ".join(copied)))
+            progress.info("Copied: {}".format(", ".join(copied)))
 
-        _log("Taking pre-install baselines (filesystem + processes)...")
-        pre_files = _take_manifest(sb)
-        pre_procs = _take_proc_baseline(sb)
+        with progress.status("Taking pre-install baselines (filesystem + processes)..."):
+            pre_files = _take_manifest(sb)
+            pre_procs = _take_proc_baseline(sb)
+        progress.done("Baselines captured")
 
-        _log("Running: {} ...".format(command))
-        proc = sb.exec("bash", "-c",
-            f"cd /workspace && {command} 2>&1 | tail -200",
-            timeout=INSTALL_TIMEOUT)
-        stdout = proc.stdout.read()
-        proc.wait()
-        exit_code = proc.returncode
-        _log("Install finished (exit code {}, {:.1f}s)".format(exit_code, time.time() - start))
+        with progress.status("Running: {}".format(command)):
+            proc = sb.exec("bash", "-c",
+                f"cd /workspace && {command} 2>&1 | tail -200",
+                timeout=INSTALL_TIMEOUT)
+            stdout = proc.stdout.read()
+            proc.wait()
+            exit_code = proc.returncode
+        progress.done("Install finished (exit code {})".format(exit_code))
 
-        _log("Analyzing sandbox: filesystem diff, network, processes...")
-        signals = analyze_sandbox(sb, pre_files, pre_procs, ecosystem)
-        _log("Analysis complete: {} signal(s) found".format(len(signals)))
+        with progress.status("Analyzing: filesystem diff, network, processes..."):
+            signals = analyze_sandbox(sb, pre_files, pre_procs, ecosystem)
+        progress.done("Analysis complete: {} signal(s)".format(len(signals)))
         decision = make_decision(signals)
-        _log("Decision: {}".format(decision["action"].upper()))
+        progress.result(decision["action"])
 
         # Build a diff_report compatible with llm_classify.py
         diff_report = {
@@ -337,7 +340,7 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
                     "type": sig["type"], "path": sig["detail"], "severity": "critical",
                 })
 
-        elapsed = time.time() - start
+        elapsed = time.monotonic() - progress._start
         return {
             "decision": decision["action"],
             "reason": decision["reason"],
@@ -349,7 +352,9 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         }
 
     except Exception as e:
-        elapsed = time.time() - start
+        elapsed = time.monotonic() - progress._start
+        progress.warn("Sandbox error: {}".format(e))
+        progress.result("allow", "Sandbox failed, proceeding with warning")
         return {
             "decision": "allow",
             "reason": f"⚠️ Sandbox failed ({e}). Install allowed with warning.",

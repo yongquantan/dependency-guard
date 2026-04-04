@@ -64,7 +64,15 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
             "elapsed_seconds": float,
         }
     """
+    from progress import DepGuardProgress
+
+    log_dir = os.environ.get("DEP_GUARD_LOG_DIR",
+        os.path.join(os.path.expanduser("~"), ".dep-guard", "logs"))
+    progress = DepGuardProgress("sandbox", log_dir)
+
     if not HAS_MODAL:
+        progress.error("Modal is not installed")
+        progress.result("deny", "Cannot verify package safety without sandbox")
         return {
             "decision": "deny",
             "reason": (
@@ -78,23 +86,19 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
             "modal_not_configured": True,
         }
 
-    def _log(msg):
-        sys.stderr.write("[dep-guard] {}\n".format(msg))
-        sys.stderr.flush()
+    with progress.status("Connecting to Modal..."):
+        app = modal.App.lookup("depguard", create_if_missing=True)
 
-    start = time.time()
-    _log("Connecting to Modal...")
-    app = modal.App.lookup("depguard", create_if_missing=True)
+    with progress.status("Building sandbox image ({})...".format(ecosystem)):
+        image = build_image(ecosystem)
 
-    _log("Building sandbox image ({})...".format(ecosystem))
-    image = build_image(ecosystem)
-
-    _log("Spawning sandbox container...")
-    sb = modal.Sandbox.create(
-        app=app, image=image, timeout=SANDBOX_TIMEOUT,
-        block_network=False,
-        workdir="/workspace",
-    )
+    with progress.status("Spawning sandbox container..."):
+        sb = modal.Sandbox.create(
+            app=app, image=image, timeout=SANDBOX_TIMEOUT,
+            block_network=False,
+            workdir="/workspace",
+        )
+    progress.done("Sandbox ready")
 
     try:
         # Copy project lockfiles into sandbox
@@ -111,21 +115,21 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
                 sb.filesystem.copy_from_local(local, "/workspace/{}".format(f))
                 copied.append(f)
         if copied:
-            _log("Copied into sandbox: {}".format(", ".join(copied)))
+            progress.info("Copied: {}".format(", ".join(copied)))
 
-        _log("Running: {} ...".format(command))
-        # Run the install
-        proc = sb.exec("bash", "-c",
-            "cd /workspace && {} 2>&1 | tail -200".format(command),
-            timeout=INSTALL_TIMEOUT)
-        stdout = proc.stdout.read()
-        proc.wait()
-        exit_code = proc.returncode
-        _log("Install finished (exit code {}, {:.1f}s)".format(exit_code, time.time() - start))
+        with progress.status("Running: {}".format(command)):
+            proc = sb.exec("bash", "-c",
+                "cd /workspace && {} 2>&1 | tail -200".format(command),
+                timeout=INSTALL_TIMEOUT)
+            stdout = proc.stdout.read()
+            proc.wait()
+            exit_code = proc.returncode
+        progress.done("Install finished (exit code {})".format(exit_code))
 
-        elapsed = time.time() - start
+        elapsed = time.monotonic() - progress._start
 
         if exit_code != 0:
+            progress.result("deny", "Install failed in sandbox")
             return {
                 "decision": "deny",
                 "reason": (
@@ -137,6 +141,7 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
                 "elapsed_seconds": round(elapsed, 1),
             }
 
+        progress.result("allow", "Install succeeded in sandbox")
         return {
             "decision": "allow",
             "reason": "Install succeeded in sandbox (exit code 0).",
@@ -146,7 +151,9 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
         }
 
     except Exception as e:
-        elapsed = time.time() - start
+        elapsed = time.monotonic() - progress._start
+        progress.warn("Sandbox error: {}".format(e))
+        progress.result("allow", "Sandbox failed, proceeding with warning")
         return {
             "decision": "allow",
             "reason": "Sandbox failed ({}). Install allowed with warning.".format(e),

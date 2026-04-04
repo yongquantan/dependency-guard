@@ -36,7 +36,7 @@ if [ -n "$REPUTATION_RESULT" ]; then
 fi
 
 # Layer 2: Modal sandbox analysis
-SANDBOX_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/snapshot_diff.py" 2> >(tee -a "$LOG_DIR/errors.log" >&2))
+SANDBOX_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/snapshot_diff.py")
 
 if [ -z "$SANDBOX_RESULT" ]; then
     echo '{"systemMessage":"⚠️ DepGuard sandbox analysis produced no output. Proceeding."}'

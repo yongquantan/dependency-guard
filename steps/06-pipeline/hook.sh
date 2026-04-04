@@ -27,7 +27,7 @@ if ! echo "$COMMAND" | grep -qE '(npm|yarn|pnpm|bun)\s+(install|add|i)\b|pip3?\s
 fi
 
 # Delegate to pipeline.py
-RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/pipeline.py" 2> >(tee -a "$LOG_DIR/errors.log" >&2))
+RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/pipeline.py")
 if [ -n "$RESULT" ]; then
     echo "$RESULT"
 fi

@@ -190,34 +190,42 @@ def check_socket_score(ecosystem: str, name: str, version: str) -> Dict:
 
 
 def main():
+    from progress import DepGuardProgress
+
     input_data = json.load(sys.stdin)
     command = input_data.get("tool_input", {}).get("command", "")
+    log_dir = os.environ.get("DEP_GUARD_LOG_DIR", os.path.join(os.path.expanduser("~"), ".dep-guard", "logs"))
+
+    progress = DepGuardProgress("reputation-gate", log_dir)
 
     packages = parse_install_command(command)
     if not packages:
-        # Not a recognized install command — allow but log
         sys.exit(0)
 
+    pkg_names = [p["name"] for p in packages]
     blocked = []
     warnings = []
 
-    for pkg in packages:
-        result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
+    with progress.status("Checking reputation: {}".format(", ".join(pkg_names))):
+        for pkg in packages:
+            result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
 
-        if result.get("error"):
-            warnings.append("{}: {}".format(pkg["name"], result["error"]))
-            continue
+            if result.get("error"):
+                warnings.append("{}: {}".format(pkg["name"], result["error"]))
+                continue
 
-        if result.get("critical_alerts"):
-            blocked.append("{}: {} critical alert(s)".format(
-                pkg["name"], len(result["critical_alerts"])
-            ))
-        elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
-            blocked.append("{}: score {}/{} threshold".format(
-                pkg["name"], result["score"], SCORE_THRESHOLD
-            ))
+            if result.get("critical_alerts"):
+                blocked.append("{}: {} critical alert(s)".format(
+                    pkg["name"], len(result["critical_alerts"])
+                ))
+            elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
+                blocked.append("{}: score {}/{} threshold".format(
+                    pkg["name"], result["score"], SCORE_THRESHOLD
+                ))
 
     if blocked:
+        progress.error("Blocked: {}".format("; ".join(blocked)))
+        progress.result("deny")
         reason = "Dependency Guard blocked install:\n" + "\n".join(
             "  - {}".format(b) for b in blocked
         )
@@ -235,7 +243,10 @@ def main():
         json.dump(output, sys.stdout)
         sys.exit(0)
 
-    # All packages pass — allow
+    if warnings:
+        progress.warn("; ".join(warnings))
+    progress.done("Reputation check passed: {}".format(", ".join(pkg_names)))
+    progress.result("allow")
     sys.exit(0)
 
 
