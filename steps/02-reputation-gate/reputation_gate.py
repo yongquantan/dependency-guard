@@ -164,13 +164,13 @@ def check_socket_score(ecosystem: str, name: str, version: str) -> Dict:
     Query Socket.dev for package risk score.
 
     Returns:
-        {"score": int|None, "critical_alerts": [...], "error": str|None}
+        {"score": float|None, "critical_issues": int, "error": str|None}
     """
     if not SOCKET_API_TOKEN:
         return {"score": None, "error": "No SOCKET_API_TOKEN set — skipping reputation check"}
 
-    # Socket API uses "npm" and "pypi" as ecosystem identifiers
-    url = "{}/report/{}/{}/{}".format(SOCKET_API_BASE, ecosystem, name, version)
+    # Socket.dev API: /v0/{ecosystem}/{name}/{version}/score
+    url = "{}/{}/{}/{}/score".format(SOCKET_API_BASE, ecosystem, name, version)
     req = urllib.request.Request(url, headers={
         "Authorization": "Bearer {}".format(SOCKET_API_TOKEN),
         "Accept": "application/json",
@@ -179,10 +179,15 @@ def check_socket_score(ecosystem: str, name: str, version: str) -> Dict:
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read())
-            score = data.get("score", {}).get("overall")
-            alerts = data.get("alerts", [])
-            critical_alerts = [a for a in alerts if a.get("severity") == "critical"]
-            return {"score": score, "critical_alerts": critical_alerts}
+            # depscore is the overall 0-1 score; we convert to 0-100
+            depscore = data.get("depscore")
+            score = int(depscore * 100) if depscore is not None else None
+
+            # Check for critical supply chain risk issues
+            scr = data.get("supplyChainRisk", {}).get("components", {})
+            critical_count = scr.get("supplyChainRiskIssueCritical", {}).get("value", 0)
+
+            return {"score": score, "critical_issues": critical_count}
     except urllib.error.HTTPError as e:
         return {"score": None, "error": "HTTP {}".format(e.code)}
     except Exception as e:
@@ -214,10 +219,9 @@ def main():
                 warnings.append("{}: {}".format(pkg["name"], result["error"]))
                 continue
 
-            if result.get("critical_alerts"):
-                blocked.append("{}: {} critical alert(s)".format(
-                    pkg["name"], len(result["critical_alerts"])
-                ))
+            if result.get("critical_issues", 0) > 0:
+                blocked.append("{}: {} critical supply chain issue(s), score {}/100".format(
+                    pkg["name"], result["critical_issues"], result.get("score", "?")))
             elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
                 blocked.append("{}: score {}/{} threshold".format(
                     pkg["name"], result["score"], SCORE_THRESHOLD
