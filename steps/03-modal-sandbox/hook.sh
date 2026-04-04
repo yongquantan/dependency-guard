@@ -35,15 +35,7 @@ fi
 
 echo "[dep-guard] $(date -Iseconds) PRE: $COMMAND" >> "$LOG_DIR/installs.log"
 
-# Layer 1: Reputation gating (from Step 2)
-REPUTATION_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py")
-if [ -n "$REPUTATION_RESULT" ]; then
-    echo "$REPUTATION_RESULT"
-    exit 0
-fi
-
-# Layer 2: Run install in Modal sandbox
-# Show progress on stderr (tee to log), capture stdout as JSON result
+# Run install in Modal sandbox (no reputation check — that's Step 2's job)
 RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/sandbox.py")
 
 if [ -z "$RESULT" ]; then

@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# Step 3: Filesystem Snapshotting — Modal Sandbox Edition
+# Step 4: Sandbox Behavioral Analysis
 #
-# PreToolUse ONLY. No PostToolUse needed — the install runs inside a Modal
-# sandbox, gets analyzed there, and is only allowed on the host if clean.
+# PreToolUse ONLY. Runs the install in a Modal sandbox with full behavioral
+# analysis: filesystem diff, network monitoring, process checking.
 #
-# Flow:
-#   1. Intercept install command
-#   2. Run reputation check (Layer 1)
-#   3. If reputation passes → spawn Modal sandbox, install there, analyze (Layer 2)
-#   4. Return decision: ALLOW (exit 0) / WARN (systemMessage) / DENY (permissionDecision)
+# No reputation check here — that's Step 2's job. This step focuses purely
+# on behavioral signals from the sandbox.
 #
 # Works with both Claude Code and Codex CLI.
 set -euo pipefail
@@ -33,14 +30,7 @@ fi
 
 echo "[dep-guard] $(date -Iseconds) PRE: $COMMAND" >> "$LOG_DIR/installs.log"
 
-# Layer 1: Reputation gating (fast, cheap)
-REPUTATION_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py")
-if [ -n "$REPUTATION_RESULT" ]; then
-    echo "$REPUTATION_RESULT"
-    exit 0  # Blocked by reputation — don't even sandbox
-fi
-
-# Layer 2: Modal sandbox analysis (the main event)
+# Sandbox behavioral analysis (no reputation check — that's Step 2)
 RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/snapshot_diff.py")
 
 if [ -z "$RESULT" ]; then

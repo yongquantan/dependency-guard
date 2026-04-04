@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Step 4: LLM-as-Judge Classification
-# PreToolUse ONLY — like Step 3, the install runs in a Modal sandbox.
+# Step 5: LLM-as-Judge Classification
+# PreToolUse ONLY. Sandbox analysis + LLM classification.
 #
-# What's new vs Step 3:
-#   - If sandbox detects suspicious signals, feeds them + file contents
-#     to an LLM (Claude) for classification before making the final decision
+# What's new vs Step 4:
+#   - If sandbox detects suspicious signals, feeds them to an LLM (Claude)
+#     for classification before making the final decision
 #   - LLM can upgrade a "warn" to a "deny" or downgrade false positives
+#   - No reputation check — that's Step 2's job
 #
 # Works with both Claude Code and Codex CLI.
-# See claude-hooks.json / codex-hooks.json for agent-specific configs.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,14 +31,7 @@ fi
 
 echo "[dep-guard] $(date -Iseconds) PRE: $COMMAND" >> "$LOG_DIR/installs.log"
 
-# Layer 1: Reputation gating (fast, cheap)
-REPUTATION_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py")
-if [ -n "$REPUTATION_RESULT" ]; then
-    echo "$REPUTATION_RESULT"
-    exit 0
-fi
-
-# Layer 2: Modal sandbox analysis
+# Sandbox analysis (no reputation check — that's Step 2)
 SANDBOX_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/snapshot_diff.py")
 
 if [ -z "$SANDBOX_RESULT" ]; then
