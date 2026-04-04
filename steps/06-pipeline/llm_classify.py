@@ -101,6 +101,10 @@ def classify_diff(diff_report: Dict[str, Any], package_name: str, ecosystem: str
         script_contents="\n\n".join(script_contents) if script_contents else "(none found)",
     )
 
+    sys.stderr.write("[dep-guard] Sending {} signal(s) to {} for classification...\n".format(
+        len(signals or []), MODEL))
+    sys.stderr.flush()
+
     payload = json.dumps({
         "model": MODEL,
         "max_tokens": 500,
@@ -125,9 +129,15 @@ def classify_diff(diff_report: Dict[str, Any], package_name: str, ecosystem: str
             start = text.find("{")
             end = text.rfind("}")
             if start != -1 and end != -1 and end > start:
-                return json.loads(text[start:end + 1])
+                result = json.loads(text[start:end + 1])
+                sys.stderr.write("[dep-guard] LLM verdict: {} (confidence: {})\n".format(
+                    result.get("verdict", "?"), result.get("confidence", "?")))
+                sys.stderr.flush()
+                return result
             return {"verdict": "unknown", "error": "Could not parse LLM response", "raw": text[:200]}
     except Exception as e:
+        sys.stderr.write("[dep-guard] LLM classification failed: {}\n".format(e))
+        sys.stderr.flush()
         return {"verdict": "unknown", "error": str(e)}
 
 

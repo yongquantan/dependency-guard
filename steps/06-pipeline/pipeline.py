@@ -34,6 +34,11 @@ from llm_classify import classify_diff
 LOG_DIR = Path.home() / ".dep-guard" / "logs"
 
 
+def _log(msg):
+    sys.stderr.write("[dep-guard] {}\n".format(msg))
+    sys.stderr.flush()
+
+
 def main():
     input_data = json.load(sys.stdin)
     command = input_data.get("tool_input", {}).get("command", "")
@@ -42,27 +47,28 @@ def main():
 
     start = time.time()
     packages = parse_install_command(command)
+    pkg_names = [p["name"] for p in packages] if packages else ["(unparsed)"]
+    _log("Pipeline started: {}".format(", ".join(pkg_names)))
 
     # Determine ecosystem even if specific packages weren't parsed
-    # (Addresses adversarial review finding #5: fail safe, not silent)
     ecosystem = "npm" if any(pm in command for pm in ["npm", "yarn", "pnpm", "bun"]) else "pypi"
 
     if not packages:
-        sys.stderr.write(
-            "[dep-guard] WARNING: Could not parse packages from: {}\n".format(command)
-        )
-        sys.stderr.write(
-            "[dep-guard] Running sandbox analysis anyway (fail-safe mode)\n"
-        )
+        _log("WARNING: Could not parse packages from: {}".format(command))
+        _log("Running sandbox analysis anyway (fail-safe mode)")
 
     # --- Layer 1: Reputation gating (fast, cheap) ---
+    _log("Layer 1: Checking reputation via Socket.dev...")
     blocked = []
     warnings = []
     for pkg in packages:
         result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
 
         if result.get("error"):
-            warnings.append("{}: {}".format(pkg["name"], result["error"]))
+            if result.get("blocked"):
+                blocked.append("{}: {}".format(pkg["name"], result["error"]))
+            else:
+                warnings.append("{}: {}".format(pkg["name"], result["error"]))
             continue
 
         if result.get("critical_alerts"):
@@ -75,6 +81,7 @@ def main():
             ))
 
     if blocked:
+        _log("Layer 1: BLOCKED — {}".format("; ".join(blocked)))
         reason = "Dependency Guard blocked install:\n" + "\n".join(
             "  - {}".format(b) for b in blocked
         )
@@ -90,6 +97,7 @@ def main():
         sys.exit(0)
 
     # --- Layer 2: Modal sandbox analysis (the main event) ---
+    _log("Layer 1: Passed. Layer 2: Running sandbox analysis...")
     sandbox_result = run_in_sandbox(command, cwd, ecosystem)
     decision = sandbox_result.get("decision", "allow")
     reason = sandbox_result.get("reason", "")
@@ -111,6 +119,7 @@ def main():
     # --- Layer 3: LLM classification (only if sandbox found signals) ---
     llm_verdict = None
     if signals and os.environ.get("DEP_GUARD_SKIP_LLM", "") != "1":
+        _log("Layer 2: {} signal(s) found. Layer 3: Running LLM classification...".format(len(signals)))
         pkg_name = packages[0]["name"] if packages else "unknown"
         llm_verdict = classify_diff(diff_report, pkg_name, ecosystem, signals=signals)
 
@@ -126,6 +135,7 @@ def main():
             )
 
     # --- Output decision ---
+    _log("Final decision: {} ({:.1f}s total)".format(decision.upper(), time.time() - start))
     if decision == "deny":
         output = {
             "hookSpecificOutput": {
