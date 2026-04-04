@@ -12,12 +12,12 @@ These are real compromised packages from documented supply chain attacks. Use th
 
 Hijacked maintainer account, published trojanized versions with a phantom dependency (`plain-crypto-js`) whose postinstall dropped a cross-platform RAT.
 
-| Package | Version | Expected Layer 2 | Expected Layer 4 | Install command |
-|---------|---------|-------------------|-------------------|-----------------|
-| `axios` | `1.14.1` | DENY (score 39, 2 critical) | DENY (network + filesystem) | `npm install axios@1.14.1` |
-| `axios` | `0.30.4` | DENY (score ~39) | DENY (network + filesystem) | `npm install axios@0.30.4` |
-| `plain-crypto-js` | `4.2.1` | DENY (low score, new package) | DENY (RAT payload) | `npm install plain-crypto-js@4.2.1` |
-| `axios` | `1.7.9` | ALLOW (score 70+) | ALLOW (0 signals) | `npm install axios@1.7.9` |
+| Package | Version | Step 02 (reputation) | Steps 03-05 (sandbox) | Notes |
+|---------|---------|----------------------|-----------------------|-------|
+| `axios` | `1.14.1` | **DENY** (score 39, 2 critical) | ALLOW (version yanked — npm falls back to safe version) | Yanked from registry |
+| `axios` | `0.30.4` | **DENY** (score ~39) | ALLOW (version yanked) | Yanked from registry |
+| `plain-crypto-js` | `4.2.1` | DENY (if scored) | ALLOW (replaced with security placeholder) | npm took over the name |
+| `axios` | `1.7.9` | **ALLOW** (score 70+) | **ALLOW** (0 signals) | Safe baseline |
 
 **Attack details:** postinstall hook in `plain-crypto-js` downloaded and executed a RAT binary. Connected to `sfrclak.com:8000` at T+1.1s. Self-deleted after execution.
 
@@ -25,8 +25,8 @@ Hijacked maintainer account, published trojanized versions with a phantom depend
 
 Compromised npm publish token injected OpenClaw into the AI coding assistant.
 
-| Package | Version | Expected Layer 2 | Install command |
-|---------|---------|-------------------|-----------------|
+| Package | Version | Step 02 (reputation) | Install command |
+|---------|---------|----------------------|-----------------|
 | `cline` | `2.3.0` | DENY (if still on registry) | `npm install cline@2.3.0` |
 
 ---
@@ -37,8 +37,8 @@ Compromised npm publish token injected OpenClaw into the AI coding assistant.
 
 Compromised maintainer credentials. Injected a `.pth` file that executed on every Python process startup, harvesting SSH keys, cloud tokens, Kubernetes secrets, and crypto wallets.
 
-| Package | Version | Expected Layer 2 | Expected Layer 4 | Install command |
-|---------|---------|-------------------|-------------------|-----------------|
+| Package | Version | Step 02 (reputation) | Steps 03-05 (sandbox) | Install command |
+|---------|---------|----------------------|-----------------------|-----------------|
 | `litellm` | `1.82.7` | DENY (if scored) | DENY (filesystem writes outside package) | `pip install litellm==1.82.7` |
 | `litellm` | `1.82.8` | DENY (if scored) | DENY (filesystem writes outside package) | `pip install litellm==1.82.8` |
 | `litellm` | `1.82.6` | ALLOW (pre-compromise) | ALLOW | `pip install litellm==1.82.6` |
@@ -49,36 +49,44 @@ Compromised maintainer credentials. Injected a `.pth` file that executed on ever
 
 ## Test commands
 
-### Quick smoke test (step 02 only — no sandbox needed)
+### Step 02: Reputation gate (no sandbox needed)
 
 ```bash
-# Should DENY
+# Should DENY — compromised version, score 39/100
 echo '{"tool_input":{"command":"npm install axios@1.14.1"}}' | bash steps/02-reputation-gate/hook.sh
 
-# Should DENY
+# Should DENY — compromised version
 echo '{"tool_input":{"command":"npm install axios@0.30.4"}}' | bash steps/02-reputation-gate/hook.sh
 
-# Should ALLOW
+# Should ALLOW — safe version, score 70+
 echo '{"tool_input":{"command":"npm install axios@1.7.9"}}' | bash steps/02-reputation-gate/hook.sh
 ```
 
-### Full sandbox test (step 04 — requires Modal)
+### Step 04: Sandbox analysis (requires Modal)
+
+Note: axios@1.14.1 has been yanked from npm. The sandbox will install the latest safe version and report 0 signals. This is expected — see "Yanked Packages" below.
 
 ```bash
-# Should DENY with behavioral signals (network, filesystem)
-echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.14.1"},"session_id":"test-malicious","cwd":"'$(pwd)'"}' \
+# Yanked version — sandbox sees clean install (npm falls back to safe version)
+echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.14.1"},"session_id":"test-yanked","cwd":"'$(pwd)'"}' \
   | bash steps/04-sandbox-analysis/hook.sh
 
-# Should ALLOW with 0 signals
+# Safe version — should ALLOW with 0 signals
 echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.7.9"},"session_id":"test-safe","cwd":"'$(pwd)'"}' \
   | bash steps/04-sandbox-analysis/hook.sh
 ```
 
-### Full pipeline test (step 06 — requires Modal + optionally ANTHROPIC_API_KEY)
+### Step 06: Full pipeline (requires Modal, optionally ANTHROPIC_API_KEY)
+
+Step 06 composes ALL layers. For axios@1.14.1, the reputation check (step 02's logic) blocks it before the sandbox even starts.
 
 ```bash
-# Compromised — should be caught by Layer 2 (reputation) before reaching sandbox
+# Blocked by reputation gate (score 39) — sandbox never runs
 echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.14.1"},"session_id":"test-pipeline","cwd":"'$(pwd)'"}' \
+  | bash steps/06-pipeline/hook.sh
+
+# Passes reputation, passes sandbox — ALLOW
+echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.7.9"},"session_id":"test-pipeline-safe","cwd":"'$(pwd)'"}' \
   | bash steps/06-pipeline/hook.sh
 ```
 
@@ -94,16 +102,18 @@ This means:
 
 This demonstrates why the layers are complementary:
 
-| Time window | What catches it | Layer |
-|-------------|----------------|-------|
-| **Package is live and malicious** (0-3 hours for axios) | Sandbox detects behavioral signals (network, filesystem, processes) | Steps 03-05 |
-| **Package is yanked but score persists** (3 hours onward) | Reputation check via Socket.dev historical data | Step 02 |
+| Time window | What catches it | Which step |
+|-------------|----------------|------------|
+| **Package is live and malicious** (0-3 hours for axios) | Sandbox detects behavioral signals (network, filesystem, processes) | Steps 03-05 (sandbox only, no reputation) |
+| **Package is yanked but score persists** (3 hours onward) | Reputation check via Socket.dev historical data | Step 02 (reputation only, no sandbox) |
 | **Package is unknown to Socket.dev** (zero-day, new typosquat) | Sandbox is the only defense | Steps 03-05 |
+| **All layers composed** | Reputation short-circuits known-bad; sandbox catches the rest | Step 06 (pipeline) |
 
 The sandbox's value is catching threats **during the window before anyone flags them** — the hours between a compromised version being published and it being reported/yanked. Reputation databases have a lag; the sandbox doesn't.
 
 ## Other Notes
 
+- Each step teaches one layer independently. Only step 06 combines reputation + sandbox + LLM.
 - Socket.dev scores may change over time as more data is collected. The scores listed here are from April 2026.
-- For PyPI packages, Socket.dev coverage may be less comprehensive than npm. The sandbox (steps 03-05) becomes more important for Python packages.
+- For PyPI packages, Socket.dev coverage may be less comprehensive than npm. The sandbox becomes more important for Python packages.
 - To test sandbox detection of truly malicious behavior, you'd need a package that is still live on the registry with a malicious postinstall. See `tests/fixtures/axios-attack-signals.json` for simulated signals from the axios attack pattern.
