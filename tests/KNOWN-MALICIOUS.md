@@ -84,8 +84,26 @@ echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios
 
 ---
 
-## Notes
+## Important: Yanked Packages and the Sandbox Gap
 
-- Compromised versions may have been **yanked** from the registry. If `npm install` fails with "version not found", that's the registry protecting you — but it also means the sandbox can't analyze the package. Layer 2 (reputation) should still catch it via Socket.dev score.
+As of April 2026, **axios@1.14.1 and @0.30.4 have been yanked from npm.** The registry returns `E404 - No match found`. Similarly, `plain-crypto-js` has been replaced with a security placeholder package (`0.0.1-security.0`, zero deps, "security holding package").
+
+This means:
+- **The sandbox (steps 03-05) cannot catch these packages.** When you run `npm install axios@1.14.1` in the sandbox, npm silently falls back to the latest safe version. The sandbox sees a clean install, reports 0 signals, and allows it.
+- **Reputation (step 02) still catches them.** Socket.dev remembers the compromise — `axios@1.14.1` scores 39/100 with 2 critical supply chain issues, even though the version is no longer installable.
+
+This demonstrates why the layers are complementary:
+
+| Time window | What catches it | Layer |
+|-------------|----------------|-------|
+| **Package is live and malicious** (0-3 hours for axios) | Sandbox detects behavioral signals (network, filesystem, processes) | Steps 03-05 |
+| **Package is yanked but score persists** (3 hours onward) | Reputation check via Socket.dev historical data | Step 02 |
+| **Package is unknown to Socket.dev** (zero-day, new typosquat) | Sandbox is the only defense | Steps 03-05 |
+
+The sandbox's value is catching threats **during the window before anyone flags them** — the hours between a compromised version being published and it being reported/yanked. Reputation databases have a lag; the sandbox doesn't.
+
+## Other Notes
+
 - Socket.dev scores may change over time as more data is collected. The scores listed here are from April 2026.
-- For PyPI packages, Socket.dev coverage may be less comprehensive than npm. Layer 4 (sandbox behavioral analysis) becomes more important for Python packages.
+- For PyPI packages, Socket.dev coverage may be less comprehensive than npm. The sandbox (steps 03-05) becomes more important for Python packages.
+- To test sandbox detection of truly malicious behavior, you'd need a package that is still live on the registry with a malicious postinstall. See `tests/fixtures/axios-attack-signals.json` for simulated signals from the axios attack pattern.
