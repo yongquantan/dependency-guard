@@ -12,6 +12,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Use venv python if available (has modal, anthropic), fall back to system python3
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PYTHON="${REPO_ROOT}/.venv/bin/python3"
+[ -x "$PYTHON" ] || PYTHON="python3"
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 
@@ -23,7 +27,7 @@ if echo "$COMMAND" | grep -qE '(npm|yarn|pnpm|bun)\s+(install|add|i)\b|pip3?\s+i
 
     # Pipe the original JSON to the reputation gate
     # If it outputs JSON with a deny decision, forward that to Claude Code
-    RESULT=$(echo "$INPUT" | python3 "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
+    RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
 
     if [ -n "$RESULT" ]; then
         echo "$RESULT"

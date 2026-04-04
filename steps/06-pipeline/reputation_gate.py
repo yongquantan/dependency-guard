@@ -19,6 +19,9 @@ SCORE_THRESHOLD = int(os.environ.get("DEP_GUARD_SCORE_THRESHOLD", "60"))
 SOCKET_API_TOKEN = os.environ.get("SOCKET_API_TOKEN", "")
 SOCKET_API_BASE = "https://api.socket.dev/v0"
 
+# Mode: "strict" (default) fails closed on errors; "permissive" fails open for demos.
+DEP_GUARD_MODE = os.environ.get("DEP_GUARD_MODE", "strict")
+
 
 def parse_install_command(command: str) -> List[Dict[str, str]]:
     """Extract ecosystem + package + version from install commands."""
@@ -96,7 +99,17 @@ def _parse_pypi_token(token: str) -> tuple:
 
 def check_socket_score(ecosystem: str, name: str, version: str) -> Dict:
     if not SOCKET_API_TOKEN:
-        return {"score": None, "error": "No SOCKET_API_TOKEN set — skipping reputation check"}
+        if DEP_GUARD_MODE == "permissive":
+            return {"score": None, "error": "No SOCKET_API_TOKEN set — skipping reputation check (permissive mode)"}
+        return {
+            "score": 0,
+            "blocked": True,
+            "error": (
+                "No SOCKET_API_TOKEN set — reputation check unavailable. "
+                "DepGuard blocks installs when reputation data is missing (strict mode). "
+                "Set SOCKET_API_TOKEN or DEP_GUARD_MODE=permissive to proceed."
+            ),
+        }
 
     url = "{}/report/{}/{}/{}".format(SOCKET_API_BASE, ecosystem, name, version)
     req = urllib.request.Request(url, headers={
@@ -112,9 +125,13 @@ def check_socket_score(ecosystem: str, name: str, version: str) -> Dict:
             critical_alerts = [a for a in alerts if a.get("severity") == "critical"]
             return {"score": score, "critical_alerts": critical_alerts}
     except urllib.error.HTTPError as e:
-        return {"score": None, "error": "HTTP {}".format(e.code)}
+        if DEP_GUARD_MODE == "permissive":
+            return {"score": None, "error": "HTTP {} — skipping (permissive mode)".format(e.code)}
+        return {"score": 0, "blocked": True, "error": "HTTP {} — cannot verify reputation (strict mode)".format(e.code)}
     except Exception as e:
-        return {"score": None, "error": str(e)}
+        if DEP_GUARD_MODE == "permissive":
+            return {"score": None, "error": "{} — skipping (permissive mode)".format(e)}
+        return {"score": 0, "blocked": True, "error": "{} — cannot verify reputation (strict mode)".format(e)}
 
 
 def main():
@@ -128,7 +145,9 @@ def main():
     blocked = []
     for pkg in packages:
         result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
-        if result.get("critical_alerts"):
+        if result.get("blocked"):
+            blocked.append("{}: {}".format(pkg["name"], result["error"]))
+        elif result.get("critical_alerts"):
             blocked.append("{}: {} critical alert(s)".format(pkg["name"], len(result["critical_alerts"])))
         elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
             blocked.append("{}: score {}/{} threshold".format(pkg["name"], result["score"], SCORE_THRESHOLD))

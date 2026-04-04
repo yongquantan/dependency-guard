@@ -16,6 +16,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Use venv python if available (has modal, anthropic), fall back to system python3
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PYTHON="${REPO_ROOT}/.venv/bin/python3"
+[ -x "$PYTHON" ] || PYTHON="python3"
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 LOG_DIR="${DEP_GUARD_LOG_DIR:-$HOME/.dep-guard/logs}"
@@ -29,14 +33,15 @@ fi
 echo "[dep-guard] $(date -Iseconds) PRE: $COMMAND" >> "$LOG_DIR/installs.log"
 
 # Layer 1: Reputation gating (from Step 2)
-REPUTATION_RESULT=$(echo "$INPUT" | python3 "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
+REPUTATION_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
 if [ -n "$REPUTATION_RESULT" ]; then
     echo "$REPUTATION_RESULT"
     exit 0
 fi
 
 # Layer 2: Run install in Modal sandbox
-RESULT=$(echo "$INPUT" | python3 "$SCRIPT_DIR/sandbox.py" 2>>"$LOG_DIR/errors.log")
+# Show progress on stderr (tee to log), capture stdout as JSON result
+RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/sandbox.py" 2> >(tee -a "$LOG_DIR/errors.log" >&2))
 
 if [ -z "$RESULT" ]; then
     echo '{"systemMessage":"⚠️ DepGuard: Sandbox produced no output. Proceeding with caution."}'

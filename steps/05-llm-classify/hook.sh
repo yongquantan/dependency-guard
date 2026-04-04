@@ -12,6 +12,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Use venv python if available (has modal, anthropic), fall back to system python3
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PYTHON="${REPO_ROOT}/.venv/bin/python3"
+[ -x "$PYTHON" ] || PYTHON="python3"
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 LOG_DIR="${DEP_GUARD_LOG_DIR:-$HOME/.dep-guard/logs}"
@@ -25,14 +29,14 @@ fi
 echo "[dep-guard] $(date -Iseconds) PRE: $COMMAND" >> "$LOG_DIR/installs.log"
 
 # Layer 1: Reputation gating (fast, cheap)
-REPUTATION_RESULT=$(echo "$INPUT" | python3 "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
+REPUTATION_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
 if [ -n "$REPUTATION_RESULT" ]; then
     echo "$REPUTATION_RESULT"
     exit 0
 fi
 
 # Layer 2: Modal sandbox analysis
-SANDBOX_RESULT=$(echo "$INPUT" | python3 "$SCRIPT_DIR/snapshot_diff.py" 2>>"$LOG_DIR/errors.log")
+SANDBOX_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/snapshot_diff.py" 2> >(tee -a "$LOG_DIR/errors.log" >&2))
 
 if [ -z "$SANDBOX_RESULT" ]; then
     echo '{"systemMessage":"⚠️ DepGuard sandbox analysis produced no output. Proceeding."}'
@@ -55,7 +59,7 @@ HAS_SIGNALS=$(echo "$SANDBOX_RESULT" | jq -r '.signals | length')
 if [ "$HAS_SIGNALS" -gt 0 ] 2>/dev/null; then
     # Extract the diff_report and pass it to llm_classify
     DIFF_REPORT=$(echo "$SANDBOX_RESULT" | jq '.diff_report')
-    LLM_RESULT=$(echo "$DIFF_REPORT" | python3 "$SCRIPT_DIR/llm_classify.py" \
+    LLM_RESULT=$(echo "$DIFF_REPORT" | $PYTHON "$SCRIPT_DIR/llm_classify.py" \
         --package "$(echo "$COMMAND" | grep -oE '[a-zA-Z0-9@_./-]+' | tail -1)" \
         --ecosystem "$(echo "$SANDBOX_RESULT" | jq -r '.diff_report.ecosystem // "npm"')" \
         2>>"$LOG_DIR/errors.log")

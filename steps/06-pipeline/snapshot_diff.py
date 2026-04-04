@@ -69,7 +69,7 @@ OBFUSCATION_INDICATORS = [
 
 def _build_image(ecosystem: str) -> "modal.Image":
     """Build a sandbox image with the right package manager + analysis tools."""
-    base = modal.Image.debian_slim().apt_install(
+    base = modal.Image.debian_slim(python_version="3.12").apt_install(
         "curl", "procps", "iproute2", "findutils",
         "diffutils", "file", "net-tools",
     )
@@ -258,10 +258,18 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
             "modal_not_configured": True,
         }
 
+    def _log(msg):
+        sys.stderr.write("[dep-guard] {}\n".format(msg))
+        sys.stderr.flush()
+
     start = time.time()
+    _log("Connecting to Modal...")
     app = modal.App.lookup("depguard", create_if_missing=True)
+
+    _log("Building sandbox image ({})...".format(ecosystem))
     image = _build_image(ecosystem)
 
+    _log("Spawning sandbox container...")
     sb = modal.Sandbox.create(
         app=app, image=image, timeout=SANDBOX_TIMEOUT,
         block_network=False,  # observe, don't block
@@ -276,26 +284,33 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
             "pypi": ["requirements.txt", "pyproject.toml", "setup.py",
                       "setup.cfg", "Pipfile", "Pipfile.lock"],
         }
+        copied = []
         for f in lockfiles.get(ecosystem, []):
             local = os.path.join(cwd, f)
             if os.path.exists(local):
                 sb.filesystem.copy_from_local(local, f"/workspace/{f}")
+                copied.append(f)
+        if copied:
+            _log("Copied into sandbox: {}".format(", ".join(copied)))
 
-        # Take baselines
+        _log("Taking pre-install baselines (filesystem + processes)...")
         pre_files = _take_manifest(sb)
         pre_procs = _take_proc_baseline(sb)
 
-        # Run the install
+        _log("Running: {} ...".format(command))
         proc = sb.exec("bash", "-c",
             f"cd /workspace && {command} 2>&1 | tail -200",
             timeout=INSTALL_TIMEOUT)
         stdout = proc.stdout.read()
         proc.wait()
         exit_code = proc.returncode
+        _log("Install finished (exit code {}, {:.1f}s)".format(exit_code, time.time() - start))
 
-        # Analyze
+        _log("Analyzing sandbox: filesystem diff, network, processes...")
         signals = analyze_sandbox(sb, pre_files, pre_procs, ecosystem)
+        _log("Analysis complete: {} signal(s) found".format(len(signals)))
         decision = make_decision(signals)
+        _log("Decision: {}".format(decision["action"].upper()))
 
         # Build a diff_report compatible with llm_classify.py
         diff_report = {

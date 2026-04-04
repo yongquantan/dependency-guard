@@ -41,7 +41,7 @@ INSTALL_TIMEOUT = 180   # 3 min for the install itself
 
 def build_image(ecosystem: str) -> "modal.Image":
     """Build a sandbox image with the right package manager."""
-    base = modal.Image.debian_slim().apt_install("curl", "findutils")
+    base = modal.Image.debian_slim(python_version="3.12").apt_install("curl", "findutils")
     if ecosystem == "npm":
         return base.run_commands(
             "curl -fsSL https://deb.nodesource.com/setup_22.x | bash -",
@@ -78,10 +78,18 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
             "modal_not_configured": True,
         }
 
+    def _log(msg):
+        sys.stderr.write("[dep-guard] {}\n".format(msg))
+        sys.stderr.flush()
+
     start = time.time()
+    _log("Connecting to Modal...")
     app = modal.App.lookup("depguard", create_if_missing=True)
+
+    _log("Building sandbox image ({})...".format(ecosystem))
     image = build_image(ecosystem)
 
+    _log("Spawning sandbox container...")
     sb = modal.Sandbox.create(
         app=app, image=image, timeout=SANDBOX_TIMEOUT,
         block_network=False,
@@ -96,11 +104,16 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
             "pypi": ["requirements.txt", "pyproject.toml", "setup.py",
                       "setup.cfg", "Pipfile", "Pipfile.lock"],
         }
+        copied = []
         for f in lockfiles.get(ecosystem, []):
             local = os.path.join(cwd, f)
             if os.path.exists(local):
                 sb.filesystem.copy_from_local(local, "/workspace/{}".format(f))
+                copied.append(f)
+        if copied:
+            _log("Copied into sandbox: {}".format(", ".join(copied)))
 
+        _log("Running: {} ...".format(command))
         # Run the install
         proc = sb.exec("bash", "-c",
             "cd /workspace && {} 2>&1 | tail -200".format(command),
@@ -108,6 +121,7 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
         stdout = proc.stdout.read()
         proc.wait()
         exit_code = proc.returncode
+        _log("Install finished (exit code {}, {:.1f}s)".format(exit_code, time.time() - start))
 
         elapsed = time.time() - start
 
