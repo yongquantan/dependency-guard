@@ -143,6 +143,14 @@ Each step is a **self-contained folder** in `steps/`. Every folder has its own `
 
 All steps support **npm, yarn, pnpm, bun** (Node.js) and **pip, pip3, uv** (Python).
 
+```
+  01 bare-hook         ← Foundation: "here's how hooks work"
+  02 reputation-gate   ← Primitive A: external data (Socket.dev API)
+  03 modal-sandbox     ← Primitive B: isolation (Modal containers)
+  04 sandbox-analysis  ← Builds on 03: adds behavioral analysis inside the sandbox
+  05 llm-classify      ← Builds on 04: adds LLM classification of signals
+  06 pipeline          ← Composes 02 + 04 + 05 into one entry point
+```
 ---
 
 ### Step 1: The Bare Hook

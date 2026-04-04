@@ -18,6 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${REPO_ROOT}/.venv/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="python3"
+export PYTHONPATH="$REPO_ROOT/lib:${PYTHONPATH:-}"
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 LOG_DIR="${DEP_GUARD_LOG_DIR:-$HOME/.dep-guard/logs}"

@@ -15,6 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${REPO_ROOT}/.venv/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="python3"
+export PYTHONPATH="$REPO_ROOT/lib:${PYTHONPATH:-}"
 
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
@@ -27,12 +28,11 @@ if echo "$COMMAND" | grep -qE '(npm|yarn|pnpm|bun)\s+(install|add|i)\b|pip3?\s+i
 
     # Show colored progress
     $PYTHON -c "
-import sys; sys.path.insert(0, '$SCRIPT_DIR')
 from progress import DepGuardProgress
 p = DepGuardProgress('bare-hook', '$LOG_DIR')
 p.done('Intercepted: $COMMAND')
 p.result('allow', 'Logged and allowed')
-" 2>/dev/null || true
+" || true
 
     exit 0
 fi
