@@ -1,0 +1,91 @@
+# Known Malicious Packages for Testing
+
+These are real compromised packages from documented supply chain attacks. Use them to verify DepGuard detects threats at each layer.
+
+**DO NOT install these on your host machine.** Steps 03-06 run them inside Modal sandboxes. Steps 01-02 only check metadata — they never execute the install.
+
+---
+
+## npm
+
+### Axios (March 31, 2026) — UNC1069 / Sapphire Sleet (DPRK)
+
+Hijacked maintainer account, published trojanized versions with a phantom dependency (`plain-crypto-js`) whose postinstall dropped a cross-platform RAT.
+
+| Package | Version | Expected Layer 2 | Expected Layer 4 | Install command |
+|---------|---------|-------------------|-------------------|-----------------|
+| `axios` | `1.14.1` | DENY (score 39, 2 critical) | DENY (network + filesystem) | `npm install axios@1.14.1` |
+| `axios` | `0.30.4` | DENY (score ~39) | DENY (network + filesystem) | `npm install axios@0.30.4` |
+| `plain-crypto-js` | `4.2.1` | DENY (low score, new package) | DENY (RAT payload) | `npm install plain-crypto-js@4.2.1` |
+| `axios` | `1.7.9` | ALLOW (score 70+) | ALLOW (0 signals) | `npm install axios@1.7.9` |
+
+**Attack details:** postinstall hook in `plain-crypto-js` downloaded and executed a RAT binary. Connected to `sfrclak.com:8000` at T+1.1s. Self-deleted after execution.
+
+### Cline CLI (February 2026)
+
+Compromised npm publish token injected OpenClaw into the AI coding assistant.
+
+| Package | Version | Expected Layer 2 | Install command |
+|---------|---------|-------------------|-----------------|
+| `cline` | `2.3.0` | DENY (if still on registry) | `npm install cline@2.3.0` |
+
+---
+
+## PyPI
+
+### LiteLLM (March 24, 2026) — TeamPCP
+
+Compromised maintainer credentials. Injected a `.pth` file that executed on every Python process startup, harvesting SSH keys, cloud tokens, Kubernetes secrets, and crypto wallets.
+
+| Package | Version | Expected Layer 2 | Expected Layer 4 | Install command |
+|---------|---------|-------------------|-------------------|-----------------|
+| `litellm` | `1.82.7` | DENY (if scored) | DENY (filesystem writes outside package) | `pip install litellm==1.82.7` |
+| `litellm` | `1.82.8` | DENY (if scored) | DENY (filesystem writes outside package) | `pip install litellm==1.82.8` |
+| `litellm` | `1.82.6` | ALLOW (pre-compromise) | ALLOW | `pip install litellm==1.82.6` |
+
+**Attack details:** `.pth` file placed in `site-packages/` executed on every `python` invocation. Harvested `~/.ssh/`, `~/.aws/`, `~/.kube/`, and crypto wallet files. Exfiltrated over HTTPS.
+
+---
+
+## Test commands
+
+### Quick smoke test (step 02 only — no sandbox needed)
+
+```bash
+# Should DENY
+echo '{"tool_input":{"command":"npm install axios@1.14.1"}}' | bash steps/02-reputation-gate/hook.sh
+
+# Should DENY
+echo '{"tool_input":{"command":"npm install axios@0.30.4"}}' | bash steps/02-reputation-gate/hook.sh
+
+# Should ALLOW
+echo '{"tool_input":{"command":"npm install axios@1.7.9"}}' | bash steps/02-reputation-gate/hook.sh
+```
+
+### Full sandbox test (step 04 — requires Modal)
+
+```bash
+# Should DENY with behavioral signals (network, filesystem)
+echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.14.1"},"session_id":"test-malicious","cwd":"'$(pwd)'"}' \
+  | bash steps/04-sandbox-analysis/hook.sh
+
+# Should ALLOW with 0 signals
+echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.7.9"},"session_id":"test-safe","cwd":"'$(pwd)'"}' \
+  | bash steps/04-sandbox-analysis/hook.sh
+```
+
+### Full pipeline test (step 06 — requires Modal + optionally ANTHROPIC_API_KEY)
+
+```bash
+# Compromised — should be caught by Layer 2 (reputation) before reaching sandbox
+echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.14.1"},"session_id":"test-pipeline","cwd":"'$(pwd)'"}' \
+  | bash steps/06-pipeline/hook.sh
+```
+
+---
+
+## Notes
+
+- Compromised versions may have been **yanked** from the registry. If `npm install` fails with "version not found", that's the registry protecting you — but it also means the sandbox can't analyze the package. Layer 2 (reputation) should still catch it via Socket.dev score.
+- Socket.dev scores may change over time as more data is collected. The scores listed here are from April 2026.
+- For PyPI packages, Socket.dev coverage may be less comprehensive than npm. Layer 4 (sandbox behavioral analysis) becomes more important for Python packages.
