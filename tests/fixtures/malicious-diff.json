@@ -1,0 +1,29 @@
+{
+  "new_files": [
+    "node_modules/axios/package.json",
+    "node_modules/axios/index.js",
+    "node_modules/axios/lib/axios.js",
+    "node_modules/plain-crypto-js/package.json",
+    "node_modules/plain-crypto-js/index.js",
+    "node_modules/plain-crypto-js/postinstall.js"
+  ],
+  "modified_files": [],
+  "deleted_files": [],
+  "suspicious_sensitive_changes": [
+    {
+      "type": "new_file",
+      "path": "/Users/dev/.ssh/authorized_keys2",
+      "severity": "critical"
+    },
+    {
+      "type": "modified",
+      "path": "/Users/dev/.config/gh/hosts.yml",
+      "severity": "critical"
+    },
+    {
+      "type": "new_file",
+      "path": "/Users/dev/.bashrc",
+      "severity": "critical"
+    }
+  ]
+}

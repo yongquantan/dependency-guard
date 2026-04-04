@@ -1,0 +1,13 @@
+{
+  "name": "dependency-guard",
+  "description": "Supply chain security harness for AI coding agents. Intercepts package installs, checks reputation, diffs filesystem changes, and classifies threats with LLM analysis.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Yong Quan",
+    "email": "yq@kairoslabs.dev"
+  },
+  "homepage": "https://github.com/yongquantan/dependency-guard",
+  "repository": "https://github.com/yongquantan/dependency-guard",
+  "license": "MIT",
+  "keywords": ["security", "supply-chain", "dependencies", "harness"]
+}

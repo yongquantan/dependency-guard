@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""
+Step 3: Reputation Gating (same as Step 2)
+
+Checks package reputation via Socket.dev API before allowing install.
+See steps/02-reputation-gate/reputation_gate.py for full documentation.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from typing import Dict, List, Optional
+
+SCORE_THRESHOLD = int(os.environ.get("DEP_GUARD_SCORE_THRESHOLD", "60"))
+SOCKET_API_TOKEN = os.environ.get("SOCKET_API_TOKEN", "")
+SOCKET_API_BASE = "https://api.socket.dev/v0"
+
+
+def parse_install_command(command: str) -> List[Dict[str, str]]:
+    """Extract ecosystem + package + version from install commands."""
+    packages: List[Dict[str, str]] = []
+
+    # npm / yarn / pnpm / bun
+    npm_match = re.search(
+        r'(?:npm|yarn|pnpm|bun)\s+(?:install|add|i)\s+(.*)', command
+    )
+    if npm_match:
+        tokens = npm_match.group(1).split()
+        for token in tokens:
+            if token.startswith("-") or token in ("--", ".", "./"):
+                continue
+            name, version = _parse_npm_token(token)
+            if name:
+                packages.append({"ecosystem": "npm", "name": name, "version": version or "latest"})
+
+    # pip / pip3 / uv pip install
+    pip_match = re.search(r'(?:pip3?|uv\s+pip)\s+install\s+(.*)', command)
+    if pip_match:
+        tokens = pip_match.group(1).split()
+        skip_next = False
+        for token in tokens:
+            if skip_next:
+                skip_next = False
+                continue
+            if token.startswith("-"):
+                if token in ("-r", "--requirement", "-c", "--constraint",
+                             "-e", "--editable", "-t", "--target",
+                             "--prefix", "--index-url", "--extra-index-url",
+                             "-f", "--find-links"):
+                    skip_next = True
+                continue
+            if token.startswith(("http://", "https://", "git+", "/", ".")):
+                continue
+            name, version = _parse_pypi_token(token)
+            if name:
+                packages.append({"ecosystem": "pypi", "name": name, "version": version or "latest"})
+
+    # uv add
+    uv_add_match = re.search(r'uv\s+add\s+(.*)', command)
+    if uv_add_match and not pip_match:
+        tokens = uv_add_match.group(1).split()
+        for token in tokens:
+            if token.startswith("-"):
+                continue
+            name, version = _parse_pypi_token(token)
+            if name:
+                packages.append({"ecosystem": "pypi", "name": name, "version": version or "latest"})
+
+    return packages
+
+
+def _parse_npm_token(token: str) -> tuple:
+    if token.startswith("@"):
+        if token.count("@") == 2:
+            name, version = token.rsplit("@", 1)
+            return name, version
+        return token, ""
+    if "@" in token:
+        name, version = token.rsplit("@", 1)
+        return name, version
+    return token, ""
+
+
+def _parse_pypi_token(token: str) -> tuple:
+    name = re.sub(r'\[.*?\]', '', token)
+    for sep in ("==", ">=", "<=", "~=", "!="):
+        if sep in name:
+            name, version = name.split(sep, 1)
+            return name.strip(), version.strip()
+    return name.strip(), ""
+
+
+def check_socket_score(ecosystem: str, name: str, version: str) -> Dict:
+    if not SOCKET_API_TOKEN:
+        return {"score": None, "error": "No SOCKET_API_TOKEN set — skipping reputation check"}
+
+    url = "{}/report/{}/{}/{}".format(SOCKET_API_BASE, ecosystem, name, version)
+    req = urllib.request.Request(url, headers={
+        "Authorization": "Bearer {}".format(SOCKET_API_TOKEN),
+        "Accept": "application/json",
+    })
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read())
+            score = data.get("score", {}).get("overall")
+            alerts = data.get("alerts", [])
+            critical_alerts = [a for a in alerts if a.get("severity") == "critical"]
+            return {"score": score, "critical_alerts": critical_alerts}
+    except urllib.error.HTTPError as e:
+        return {"score": None, "error": "HTTP {}".format(e.code)}
+    except Exception as e:
+        return {"score": None, "error": str(e)}
+
+
+def main():
+    input_data = json.load(sys.stdin)
+    command = input_data.get("tool_input", {}).get("command", "")
+
+    packages = parse_install_command(command)
+    if not packages:
+        sys.exit(0)
+
+    blocked = []
+    for pkg in packages:
+        result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
+        if result.get("critical_alerts"):
+            blocked.append("{}: {} critical alert(s)".format(pkg["name"], len(result["critical_alerts"])))
+        elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
+            blocked.append("{}: score {}/{} threshold".format(pkg["name"], result["score"], SCORE_THRESHOLD))
+
+    if blocked:
+        reason = "Dependency Guard blocked install:\n" + "\n".join("  - {}".format(b) for b in blocked)
+        output = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
+        json.dump(output, sys.stdout)
+
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

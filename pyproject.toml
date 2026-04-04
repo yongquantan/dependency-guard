@@ -1,0 +1,35 @@
+[project]
+name = "dependency-guard"
+version = "0.1.0"
+description = "Supply chain security harness for AI coding agents"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [
+    { name = "Yong Quan", email = "yongquan26@gmail.com" },
+]
+keywords = ["security", "supply-chain", "dependencies", "harness", "claude-code", "codex"]
+
+dependencies = [
+    "modal>=0.73",
+    "anthropic>=0.52",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.4"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# This is a collection of standalone scripts, not a traditional package.
+# Include steps/ so the scripts are available when installed.
+packages = ["steps"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100

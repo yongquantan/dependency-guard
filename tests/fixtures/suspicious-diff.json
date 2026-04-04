@@ -1,0 +1,18 @@
+{
+  "new_files": [
+    "node_modules/esbuild/package.json",
+    "node_modules/esbuild/bin/esbuild",
+    "node_modules/esbuild/lib/main.js",
+    "node_modules/esbuild/install.js",
+    "node_modules/@esbuild/darwin-arm64/esbuild.wasm"
+  ],
+  "modified_files": [],
+  "deleted_files": [],
+  "suspicious_sensitive_changes": [
+    {
+      "type": "new_file",
+      "path": "/Users/dev/.cache/esbuild/bin",
+      "severity": "critical"
+    }
+  ]
+}

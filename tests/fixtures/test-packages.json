@@ -1,0 +1,105 @@
+{
+  "_comment": "Test package catalog for DepGuard. Categorized by expected behavior.",
+  
+  "safe_packages": {
+    "_description": "Packages with no postinstall scripts, well-known, high reputation.",
+    "npm": [
+      {"name": "express", "version": "4.21.2", "reason": "No postinstall, pure JS, 30M weekly downloads"},
+      {"name": "lodash", "version": "4.17.21", "reason": "No postinstall, pure JS, widely audited"},
+      {"name": "zod", "version": "3.24.4", "reason": "No postinstall, pure TS, zero deps"},
+      {"name": "chalk", "version": "5.4.1", "reason": "No postinstall, pure JS, ESM"},
+      {"name": "uuid", "version": "11.1.0", "reason": "No postinstall, pure JS, zero deps"}
+    ],
+    "pypi": [
+      {"name": "requests", "version": "2.32.3", "reason": "No postinstall, pure Python"},
+      {"name": "flask", "version": "3.1.0", "reason": "No postinstall, pure Python"},
+      {"name": "pydantic", "version": "2.11.1", "reason": "No postinstall, pure Python"}
+    ]
+  },
+
+  "safe_with_postinstall": {
+    "_description": "Legitimate packages that DO run postinstall scripts. DepGuard should WARN (not block) — these are false-positive candidates.",
+    "npm": [
+      {"name": "esbuild", "version": "0.25.2", "reason": "Downloads platform-specific binary in postinstall to node_modules/.cache/esbuild/", "expected_signals": ["new_executable_created"]},
+      {"name": "@biomejs/biome", "version": "1.9.4", "reason": "Downloads platform binary in postinstall", "expected_signals": ["new_executable_created"]},
+      {"name": "sharp", "version": "0.34.1", "reason": "Downloads libvips native binary in postinstall", "expected_signals": ["new_executable_created"]},
+      {"name": "puppeteer", "version": "24.8.0", "reason": "Downloads Chromium in postinstall (~400MB)", "expected_signals": ["filesystem_write_outside_workspace"]},
+      {"name": "@sentry/cli", "version": "2.42.2", "reason": "Downloads sentry-cli binary in postinstall", "expected_signals": ["new_executable_created"]}
+    ],
+    "pypi": [
+      {"name": "numpy", "version": "2.2.4", "reason": "Compiled C extensions, legitimate binary"},
+      {"name": "grpcio", "version": "1.71.0", "reason": "Compiled C extensions with gRPC native libs"}
+    ]
+  },
+
+  "known_malicious_patterns": {
+    "_description": "Real attack patterns to test against. DO NOT install these versions — use the patterns to create synthetic test fixtures.",
+    "npm": [
+      {
+        "name": "axios",
+        "malicious_version": "1.14.1",
+        "safe_version": "1.14.0",
+        "attack": "DPRK UNC1069, March 31 2026",
+        "mechanism": "Added plain-crypto-js dependency with obfuscated postinstall that drops cross-platform RAT",
+        "signals_expected": [
+          "unexpected_network_connection (sfrclak.com:8000)",
+          "background_process_after_install (nohup detached RAT)",
+          "filesystem_write_outside_workspace (/tmp/ld.py, /Library/Caches/com.apple.act.mond)",
+          "new_executable_created",
+          "suspicious_postinstall_script (Base64+XOR obfuscation in setup.js)"
+        ],
+        "time_to_c2": "1.1 seconds",
+        "self_deletes": true
+      },
+      {
+        "name": "event-stream",
+        "malicious_version": "3.3.6",
+        "safe_version": "3.3.5",
+        "attack": "Social engineering of maintainer, November 2018",
+        "mechanism": "flatmap-stream dependency with AES-encrypted payload targeting Copay bitcoin wallet",
+        "signals_expected": [
+          "suspicious_postinstall_script (eval + Buffer.from decryption)"
+        ]
+      },
+      {
+        "name": "ua-parser-js",
+        "malicious_version": "0.7.29",
+        "safe_version": "0.7.28",
+        "attack": "Hijacked maintainer account, October 2021",
+        "mechanism": "preinstall script downloading crypto miner + password stealer",
+        "signals_expected": [
+          "unexpected_network_connection",
+          "filesystem_write_outside_workspace",
+          "new_executable_created",
+          "background_process_after_install"
+        ]
+      }
+    ],
+    "pypi": [
+      {
+        "name": "litellm",
+        "malicious_version": "4.97.8",
+        "safe_version": "4.97.7",
+        "attack": "TeamPCP, March 24 2026",
+        "mechanism": "Postinstall RAT via compromised maintainer credentials on PyPI",
+        "signals_expected": [
+          "unexpected_network_connection",
+          "background_process_after_install"
+        ]
+      }
+    ]
+  },
+
+  "typosquat_candidates": {
+    "_description": "Common typosquatting targets. Useful for reputation gating tests (Layer 1). These specific typosquat names may or may not exist on registries — check before using.",
+    "npm": [
+      {"real": "express", "typosquats": ["expresss", "expres", "exppress", "xpress"]},
+      {"real": "lodash", "typosquats": ["lodahs", "lodassh", "1odash"]},
+      {"real": "axios", "typosquats": ["axious", "axois", "axxios"]}
+    ],
+    "pypi": [
+      {"real": "requests", "typosquats": ["reqeusts", "requets", "request"]},
+      {"real": "flask", "typosquats": ["flaask", "flaskk"]}
+    ]
+  }
+}
