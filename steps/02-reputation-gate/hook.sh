@@ -17,6 +17,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${REPO_ROOT}/.venv/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="python3"
 export PYTHONPATH="$REPO_ROOT/lib:${PYTHONPATH:-}"
+# Auto-load .env if present (for SOCKET_API_TOKEN, ANTHROPIC_API_KEY, etc.)
+[ -f "$REPO_ROOT/.env" ] && set -a && source "$REPO_ROOT/.env" && set +a
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 
@@ -28,7 +30,7 @@ if echo "$COMMAND" | grep -qE '(npm|yarn|pnpm|bun)\s+(install|add|i)\b|pip3?\s+i
 
     # Pipe the original JSON to the reputation gate
     # If it outputs JSON with a deny decision, forward that to Claude Code
-    RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
+    RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py")
 
     if [ -n "$RESULT" ]; then
         echo "$RESULT"

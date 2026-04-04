@@ -17,6 +17,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${REPO_ROOT}/.venv/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="python3"
 export PYTHONPATH="$REPO_ROOT/lib:${PYTHONPATH:-}"
+# Auto-load .env if present (for SOCKET_API_TOKEN, ANTHROPIC_API_KEY, etc.)
+[ -f "$REPO_ROOT/.env" ] && set -a && source "$REPO_ROOT/.env" && set +a
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 LOG_DIR="${DEP_GUARD_LOG_DIR:-$HOME/.dep-guard/logs}"
@@ -30,7 +32,7 @@ fi
 echo "[dep-guard] $(date -Iseconds) PRE: $COMMAND" >> "$LOG_DIR/installs.log"
 
 # Layer 1: Reputation gating (fast, cheap)
-REPUTATION_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py" 2>>"$LOG_DIR/errors.log")
+REPUTATION_RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/reputation_gate.py")
 if [ -n "$REPUTATION_RESULT" ]; then
     echo "$REPUTATION_RESULT"
     exit 0
@@ -63,7 +65,7 @@ if [ "$HAS_SIGNALS" -gt 0 ] 2>/dev/null; then
     LLM_RESULT=$(echo "$DIFF_REPORT" | $PYTHON "$SCRIPT_DIR/llm_classify.py" \
         --package "$(echo "$COMMAND" | grep -oE '[a-zA-Z0-9@_./-]+' | tail -1)" \
         --ecosystem "$(echo "$SANDBOX_RESULT" | jq -r '.diff_report.ecosystem // "npm"')" \
-        2>>"$LOG_DIR/errors.log")
+       )
 
     if [ -n "$LLM_RESULT" ]; then
         LLM_VERDICT=$(echo "$LLM_RESULT" | jq -r '.verdict // "unknown"')

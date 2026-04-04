@@ -17,6 +17,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${REPO_ROOT}/.venv/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="python3"
 export PYTHONPATH="$REPO_ROOT/lib:${PYTHONPATH:-}"
+# Auto-load .env if present (for SOCKET_API_TOKEN, ANTHROPIC_API_KEY, etc.)
+[ -f "$REPO_ROOT/.env" ] && set -a && source "$REPO_ROOT/.env" && set +a
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 LOG_DIR="${DEP_GUARD_LOG_DIR:-$HOME/.dep-guard/logs}"
