@@ -48,6 +48,17 @@ LOG_DIR = Path.home() / ".dep-guard" / "logs"
 # Dirs inside the sandbox to watch for suspicious writes
 WATCHED_DIRS = ["/tmp", "/var/tmp", "/root", "/etc", "/opt", "/dev/shm"]
 
+# Known-benign paths that package managers write to during normal operation
+BENIGN_PATH_PATTERNS = [
+    "/.npm/_cacache/",      # npm package cache
+    "/.npm/_logs/",         # npm log files
+    "/.npm/_update-notifier", # npm update checker
+    "/.cache/pip/",         # pip cache
+    "/.cache/uv/",          # uv cache
+    "/var/cache/",          # apt/system cache
+    "/.config/configstore/", # npm config store
+]
+
 # npm registries we expect to see in network traffic
 REGISTRY_ALLOWLIST = [
     "registry.npmjs.org",
@@ -118,27 +129,36 @@ def analyze_sandbox(
     """
     signals: list[dict] = []
 
+    def _is_benign(path: str) -> bool:
+        return any(pattern in path for pattern in BENIGN_PATH_PATTERNS)
+
     # --- 1. Filesystem diff: new files in watched dirs ---
     post_files = _take_manifest(sb)
-    new_files = sorted(post_files - pre_files)
+    new_files = sorted(f for f in (post_files - pre_files) if not _is_benign(f))
     if new_files:
         signals.append({
             "type": "filesystem_write_outside_workspace",
             "severity": "high",
-            "detail": f"New files in system dirs: {new_files[:20]}",
+            "detail": "New files in system dirs: {}".format(
+                ", ".join(new_files[:5]) + (" (+{} more)".format(len(new_files) - 5) if len(new_files) > 5 else "")
+            ),
             "files": new_files[:50],
         })
 
-    # --- 2. New executable files ---
+    # --- 2. New executable files (diff against pre-install, not absolute scan) ---
     dirs = " ".join(WATCHED_DIRS)
-    execs_raw = _exec(sb, "bash", "-c",
+    pre_execs_raw = _exec(sb, "bash", "-c",
+        "cat /tmp/.depguard_pre_execs 2>/dev/null || true")
+    pre_execs = set(pre_execs_raw.split("\n")) - {""}
+    post_execs_raw = _exec(sb, "bash", "-c",
         f"find {dirs} -type f -executable 2>/dev/null")
-    new_execs = [f for f in execs_raw.split("\n") if f.strip()]
+    post_execs = set(f for f in post_execs_raw.split("\n") if f.strip())
+    new_execs = sorted(f for f in (post_execs - pre_execs) if not _is_benign(f))
     if new_execs:
         signals.append({
             "type": "new_executable_created",
             "severity": "high",
-            "detail": f"Executables in system dirs: {new_execs[:10]}",
+            "detail": "New executables: {}".format(", ".join(new_execs[:5])),
             "files": new_execs[:20],
         })
 
@@ -204,30 +224,38 @@ def make_decision(signals: list[dict]) -> dict:
     critical = [s for s in signals if s.get("severity") == "critical"]
     high = [s for s in signals if s.get("severity") == "high"]
 
+    def _fmt(signals_list):
+        lines = []
+        for s in signals_list[:5]:
+            # Use a readable type label
+            label = s["type"].replace("_", " ").title()
+            lines.append("  - [{}] {}".format(s["severity"].upper(), label))
+            # Show detail on next line, truncated
+            detail = s.get("detail", "")
+            if len(detail) > 120:
+                detail = detail[:120] + "..."
+            lines.append("    {}".format(detail))
+        return "\n".join(lines)
+
     if critical:
         return {
             "action": "deny",
             "reason": (
-                f"🚨 BLOCKED: {len(critical)} critical signal(s) in sandbox.\n\n"
-                + "\n".join(f"• [{s['type']}] {s['detail']}" for s in critical[:5])
-                + "\n\nThe install was NOT executed on your machine."
-            ),
+                "BLOCKED: {} critical signal(s) in sandbox.\n\n{}\n\n"
+                "The install was NOT executed on your machine."
+            ).format(len(critical), _fmt(critical)),
         }
     if len(high) >= 2:
         return {
             "action": "deny",
-            "reason": (
-                f"🚨 BLOCKED: {len(high)} high-severity signals.\n\n"
-                + "\n".join(f"• [{s['type']}] {s['detail']}" for s in high[:5])
-            ),
+            "reason": "BLOCKED: {} high-severity signal(s) in sandbox.\n\n{}".format(
+                len(high), _fmt(high)),
         }
     if high:
         return {
             "action": "warn",
-            "reason": (
-                f"⚠️ {len(high)} signal(s) in sandbox:\n"
-                + "\n".join(f"• [{s['type']}] {s['detail']}" for s in high)
-            ),
+            "reason": "WARNING: {} signal(s) in sandbox.\n\n{}".format(
+                len(high), _fmt(high)),
         }
     return {"action": "allow", "reason": "No suspicious behavior detected in sandbox."}
 
@@ -295,9 +323,13 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         if copied:
             progress.info("Copied: {}".format(", ".join(copied)))
 
-        with progress.status("Taking pre-install baselines (filesystem + processes)..."):
+        with progress.status("Taking pre-install baselines (filesystem + processes + executables)..."):
             pre_files = _take_manifest(sb)
             pre_procs = _take_proc_baseline(sb)
+            # Save executable baseline for post-install diff
+            dirs = " ".join(WATCHED_DIRS)
+            _exec(sb, "bash", "-c",
+                f"find {dirs} -type f -executable 2>/dev/null > /tmp/.depguard_pre_execs")
         progress.done("Baselines captured")
 
         with progress.status("Running: {}".format(command)):

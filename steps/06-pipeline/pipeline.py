@@ -125,7 +125,7 @@ def main():
             reason += "\n\nLLM classification: MALICIOUS ({})".format(
                 llm_verdict.get("reasoning", "")
             )
-        elif llm_verdict.get("verdict") == "benign" and decision == "warn":
+        elif llm_verdict.get("verdict") == "benign" and decision != "allow":
             decision = "allow"
             reason = "Sandbox flagged signals but LLM classified as benign: {}".format(
                 llm_verdict.get("reasoning", "")

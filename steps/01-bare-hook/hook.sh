@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Step 1: The Bare Hook
-# The simplest possible dependency hook: intercept install commands, log them, allow freely.
+# The simplest possible dependency hook: intercept install commands, log them, allow freely without any checks.
 #
 # This is the foundation. Claude Code's PreToolUse hook receives the full tool
 # call as JSON on stdin. We pattern-match on the command and extract the package name.

@@ -71,11 +71,13 @@ if [ "$HAS_SIGNALS" -gt 0 ] 2>/dev/null; then
         LLM_VERDICT=$(echo "$LLM_RESULT" | jq -r '.verdict // "unknown"')
         LLM_REASONING=$(echo "$LLM_RESULT" | jq -r '.reasoning // ""')
 
-        # LLM can upgrade severity
+        # LLM can override in both directions:
+        #   malicious → upgrade to deny
+        #   benign → downgrade deny/warn to allow (the whole point of Layer 3)
         if [ "$LLM_VERDICT" = "malicious" ] && [ "$DECISION" != "deny" ]; then
             DECISION="deny"
-            REASON="$REASON\n\n🤖 LLM classification: MALICIOUS (${LLM_REASONING})"
-        elif [ "$LLM_VERDICT" = "benign" ] && [ "$DECISION" = "warn" ]; then
+            REASON="$REASON\n\nLLM classification: MALICIOUS (${LLM_REASONING})"
+        elif [ "$LLM_VERDICT" = "benign" ] && [ "$DECISION" != "allow" ]; then
             DECISION="allow"
             REASON="Sandbox flagged signals but LLM classified as benign: ${LLM_REASONING}"
         fi
