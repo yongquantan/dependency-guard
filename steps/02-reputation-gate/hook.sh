@@ -12,19 +12,19 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Use venv python if available (has modal, anthropic), fall back to system python3
+# Use venv python if available (has modal), fall back to system python3
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${REPO_ROOT}/.venv/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="python3"
 export PYTHONPATH="$REPO_ROOT/lib:${PYTHONPATH:-}"
-# Auto-load .env if present (for SOCKET_API_TOKEN, ANTHROPIC_API_KEY, etc.)
+# Auto-load .env if present (for SOCKET_API_TOKEN, etc.)
 [ -f "$REPO_ROOT/.env" ] && set -a && source "$REPO_ROOT/.env" && set +a
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 
 # Match install commands
 if echo "$COMMAND" | grep -qE '(npm|yarn|pnpm|bun)\s+(install|add|i)\b|pip3?\s+install\b|uv\s+(pip\s+install|add)\b'; then
-    LOG_DIR="${DEP_GUARD_LOG_DIR:-/tmp/dep-guard}"
+    LOG_DIR="${DEP_GUARD_LOG_DIR:-$HOME/.dep-guard/logs}"
     mkdir -p "$LOG_DIR"
     echo "[dep-guard] $(date -Iseconds) INSTALL: $COMMAND" >> "$LOG_DIR/installs.log"
 

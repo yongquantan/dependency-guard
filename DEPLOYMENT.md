@@ -171,7 +171,7 @@ jobs:
 
       - name: Install DepGuard
         run: |
-          pip install modal anthropic
+          pip install modal
           # modal setup should use MODAL_TOKEN_ID and MODAL_TOKEN_SECRET
           # from GitHub Secrets
 
