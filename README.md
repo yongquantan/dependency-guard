@@ -1,4 +1,4 @@
-# Dependency Guard: A Hook-Based Dependency Security Plugin for AI Coding Agents
+# Dependency Guard: A Hook-Based Dependency Security Runtime for AI Coding Agents
 
 > From raw bash hooks to Modal sandboxes — an educational walkthrough of building a dependency security plugin for AI coding agents -- downloadable as a Claude Code plugin and Codex CLI hook.
 
