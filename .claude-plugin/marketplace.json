@@ -1,0 +1,13 @@
+{
+  "name": "dependency-guard",
+  "items": [
+    {
+      "name": "dependency-guard",
+      "description": "Supply chain security for AI coding agents. Intercepts package installs, checks reputation, and analyzes behavior in Modal sandboxes.",
+      "source": {
+        "type": "path",
+        "path": "../plugin"
+      }
+    }
+  ]
+}
