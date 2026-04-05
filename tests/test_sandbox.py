@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "steps" / "04-sandbox-analysis"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "plugin" / "runtime"))
 
 from decision_engine import make_decision
 

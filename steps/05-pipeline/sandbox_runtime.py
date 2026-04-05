@@ -276,7 +276,6 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
 
         progress.done("Analysis complete: {} signal(s)".format(len(signals)))
         decision = make_decision(signals)
-        progress.result(decision["action"])
 
         summary = build_summary(decision["action"], signals, artifacts, command)
         return {

@@ -19,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-# Add the pipeline step to the path so we can import its modules
-sys.path.insert(0, str(Path(__file__).parent.parent / "steps" / "05-pipeline"))
+# Import the packaged runtime so tests validate the shipped implementation.
+sys.path.insert(0, str(Path(__file__).parent.parent / "plugin" / "runtime"))
 
 from reputation_gate import parse_install_command, _parse_npm_token, _parse_pypi_token
 
