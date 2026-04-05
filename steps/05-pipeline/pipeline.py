@@ -127,7 +127,11 @@ def main():
             safe_ver = get_safe_version(pkg["ecosystem"], pkg["name"])
             if safe_ver and safe_ver != pkg["version"]:
                 reason += "\n\nSuggested safe version: {}@{}".format(pkg["name"], safe_ver)
-                break
+            elif safe_ver and safe_ver == pkg["version"]:
+                reason += "\n\nWarning: the latest version ({}) is the one flagged. Do not install this package.".format(safe_ver)
+            else:
+                reason += "\n\nNo known safe version found. Do not install this package."
+            break
 
     progress.result(decision)
     if decision == "deny":

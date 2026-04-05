@@ -249,6 +249,16 @@ def get_safe_version(ecosystem: str, name: str) -> Optional[str]:
     return None
 
 
+def _safe_version_advice(name: str, requested_version: str, safe_ver: Optional[str]) -> str:
+    """Return actionable advice about what version to install."""
+    if safe_ver and safe_ver != requested_version:
+        return "\n    Safe version: {}@{}".format(name, safe_ver)
+    elif safe_ver and safe_ver == requested_version:
+        return "\n    Warning: the latest version ({}) is the one flagged. Do not install this package.".format(safe_ver)
+    else:
+        return "\n    No known safe version found. Do not install this package."
+
+
 def main():
     from progress import DepGuardProgress
 
@@ -279,15 +289,13 @@ def main():
                 detail = "{}: MALWARE".format(pkg["name"])
                 if result.get("malware_detail"):
                     detail += " — {}".format(result["malware_detail"][:100])
-                if safe_ver:
-                    detail += "\n    Safe version: {}@{}".format(pkg["name"], safe_ver)
+                detail += _safe_version_advice(pkg["name"], pkg["version"], safe_ver)
                 blocked.append(detail)
             elif result.get("critical_issues", 0) > 0:
                 safe_ver = get_safe_version(pkg["ecosystem"], pkg["name"])
                 detail = "{}: {} critical issue(s), score {}/100".format(
                     pkg["name"], result["critical_issues"], result.get("score", "?"))
-                if safe_ver:
-                    detail += "\n    Safe version: {}@{}".format(pkg["name"], safe_ver)
+                detail += _safe_version_advice(pkg["name"], pkg["version"], safe_ver)
                 blocked.append(detail)
             elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
                 blocked.append("{}: score {}/{} threshold".format(
