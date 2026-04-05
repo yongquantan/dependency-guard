@@ -272,6 +272,25 @@ def main():
     if not packages:
         sys.exit(0)
 
+    # Fail closed: no token means no reputation check means no protection
+    if not SOCKET_API_TOKEN:
+        progress.error("SOCKET_API_TOKEN not set — cannot verify package safety")
+        progress.result("deny", "Configure your Socket.dev token")
+        output = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    "Dependency Guard: SOCKET_API_TOKEN is not configured.\n"
+                    "Cannot verify package reputation. Set your token in .env:\n"
+                    "  SOCKET_API_TOKEN=\"your-token-here\"\n\n"
+                    "Get a free token at https://socket.dev"
+                ),
+            }
+        }
+        json.dump(output, sys.stdout)
+        sys.exit(0)
+
     pkg_names = [p["name"] for p in packages]
     blocked = []
     warnings = []

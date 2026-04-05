@@ -55,6 +55,8 @@ def main():
     # --- Layer 1: Reputation gating (fast, cheap) ---
     blocked = []
     warnings = []
+    if not os.environ.get("SOCKET_API_TOKEN", ""):
+        progress.warn("SOCKET_API_TOKEN not set — skipping reputation check, relying on sandbox only")
     with progress.status("Layer 1: Checking reputation via Socket.dev..."):
         for pkg in packages:
             result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
@@ -107,18 +109,39 @@ def main():
     decision = sandbox_result.get("decision", "allow")
     reason = sandbox_result.get("reason", "")
 
-    # If Modal isn't configured, inform the agent/user and let them decide
+    # If Modal isn't configured, check if we have ANY protection
     if sandbox_result.get("modal_not_configured"):
-        msg = (
-            "DepGuard: Modal sandbox is not configured. "
-            "This install has NOT been verified for supply chain safety. "
-            "To enable: uv sync && modal setup. "
-            "Ask the user if they want to proceed without sandbox protection."
-        )
-        json.dump({"systemMessage": msg}, sys.stdout)
-        progress.result("warn", "Modal not configured")
-        _write_audit(session_id, command, packages, "modal_not_configured", {}, progress._start)
-        sys.exit(0)
+        has_socket = bool(os.environ.get("SOCKET_API_TOKEN", ""))
+        if not has_socket:
+            # No reputation AND no sandbox = zero protection → hard deny
+            progress.error("No SOCKET_API_TOKEN and no Modal — zero protection")
+            output = {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        "DepGuard: Neither Socket.dev nor Modal sandbox is configured.\n"
+                        "Cannot verify package safety. Configure at least one:\n"
+                        "  - SOCKET_API_TOKEN in .env (free at https://socket.dev)\n"
+                        "  - Modal sandbox: uv sync && modal setup"
+                    ),
+                }
+            }
+            json.dump(output, sys.stdout)
+            progress.result("deny", "No protection configured")
+            _write_audit(session_id, command, packages, "no_protection", {}, progress._start)
+            sys.exit(0)
+        else:
+            # Has reputation but no sandbox — warn, reputation already ran above
+            msg = (
+                "DepGuard: Modal sandbox is not configured. "
+                "Reputation check passed but behavioral analysis was skipped. "
+                "To enable sandbox: uv sync && modal setup."
+            )
+            json.dump({"systemMessage": msg}, sys.stdout)
+            progress.result("warn", "Modal not configured, reputation-only mode")
+            _write_audit(session_id, command, packages, "reputation_only", {}, progress._start)
+            sys.exit(0)
 
     # --- Output decision ---
     # If sandbox denied or warned, suggest a safe version to close the loop
