@@ -7,7 +7,7 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/setup.sh\"",
             "timeout": 120,
-            "statusMessage": "DepGuard: checking dependencies..."
+            "statusMessage": "DepGuard: checking setup..."
           }
         ]
       }
@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/dep-guard\"",
-            "timeout": 90,
+            "timeout": 300,
             "statusMessage": "DepGuard: analyzing package install..."
           }
         ]

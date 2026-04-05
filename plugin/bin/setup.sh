@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# First-run setup for DepGuard plugin.
-# Called by SessionStart hook. Installs Python deps into the persistent
-# plugin data directory so they survive plugin updates.
-#
-# Only runs if .venv doesn't exist yet — subsequent sessions skip this.
+# DepGuard plugin setup — runs on every SessionStart.
+# 1. Installs Python deps on first run (into persistent CLAUDE_PLUGIN_DATA)
+# 2. Checks for required tokens and guides user if missing
 set -euo pipefail
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -14,42 +12,43 @@ log() {
     echo "[dep-guard] $*" >&2
 }
 
-# Check if already set up
-if [ -d "$VENV_DIR" ]; then
-    log "Reusing existing plugin environment at $VENV_DIR."
-    exit 0
+# --- Step 1: Install Python deps if needed ---
+if [ ! -d "$VENV_DIR" ]; then
+    log "First-run setup — installing dependencies..."
+    mkdir -p "$DATA_DIR"
+
+    if command -v uv &>/dev/null; then
+        uv venv "$VENV_DIR"
+        VIRTUAL_ENV="$VENV_DIR" uv pip install modal
+        log "Dependencies installed via uv."
+    elif command -v pip3 &>/dev/null; then
+        python3 -m venv "$VENV_DIR"
+        "$VENV_DIR/bin/pip" install modal
+        log "Dependencies installed via pip."
+    else
+        log "ERROR: Neither uv nor pip3 found. Install uv: https://docs.astral.sh/uv/"
+        exit 1
+    fi
 fi
 
-log "First-run setup starting."
-log "Plugin root: $PLUGIN_ROOT"
-log "Data dir: $DATA_DIR"
-log "Installing Python dependencies for sandbox analysis..."
+# --- Step 2: Check for required tokens ---
+# Tokens come from either:
+#   a) userConfig (CLAUDE_PLUGIN_OPTION_*) — set via plugin config UI
+#   b) Environment variables (SOCKET_API_TOKEN, MODAL_TOKEN_ID) — set in shell profile
+#   c) .env file in the repo — for local development
 
-# Create data dir
-mkdir -p "$DATA_DIR"
+SOCKET="${CLAUDE_PLUGIN_OPTION_SOCKET_API_TOKEN:-${SOCKET_API_TOKEN:-}}"
+MODAL_ID="${CLAUDE_PLUGIN_OPTION_MODAL_TOKEN_ID:-${MODAL_TOKEN_ID:-}}"
 
-# Install the minimal Python dependency set into the plugin data dir
-if command -v uv &>/dev/null; then
-    cd "$PLUGIN_ROOT"
-    uv venv "$VENV_DIR"
-    VIRTUAL_ENV="$VENV_DIR" uv pip install modal
-    log "Dependencies installed via uv."
-elif command -v pip3 &>/dev/null; then
-    python3 -m venv "$VENV_DIR"
-    "$VENV_DIR/bin/pip" install modal
-    log "Dependencies installed via pip."
-else
-    log "ERROR: Neither uv nor pip3 was found. Install uv first: https://docs.astral.sh/uv/"
-    exit 1
+MISSING=""
+if [ -z "$SOCKET" ]; then
+    MISSING="$MISSING\n  - SOCKET_API_TOKEN: Get a free token at https://socket.dev"
+fi
+if [ -z "$MODAL_ID" ]; then
+    MISSING="$MISSING\n  - MODAL_TOKEN_ID + MODAL_TOKEN_SECRET: Run 'modal token new' at https://modal.com"
 fi
 
-# Check Modal auth
-if "$VENV_DIR/bin/python3" -c "import modal; modal.App.lookup('depguard-test', create_if_missing=True)" 2>/dev/null; then
-    log "Modal authentication detected. Sandbox analysis is ready."
-else
-    log "Modal is not authenticated yet."
-    log "Run 'modal setup' locally, or set MODAL_TOKEN_ID and MODAL_TOKEN_SECRET in plugin config."
-    log "Until then, installs will fall back to reputation-only checks with a warning."
+if [ -n "$MISSING" ]; then
+    # Output as systemMessage so the agent can inform the user
+    printf '{"systemMessage":"DepGuard: missing configuration.\\n\\nSet these in your shell profile (~/.zshrc or ~/.bashrc):\\n%s\\n\\nOr reinstall the plugin to trigger the config prompt:\\n  /plugin uninstall dependency-guard@dependency-guard\\n  /plugin install dependency-guard@dependency-guard"}' "$MISSING"
 fi
-
-log "Setup complete."

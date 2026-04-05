@@ -62,7 +62,7 @@ It is best thought of as a **plugin**, **hook pack**, or **guardrail layer**.
 The axios attack (March 31, 2026) — a DPRK-linked group hijacked a maintainer account and published trojanized versions. The postinstall hook dropped a cross-platform RAT in under 2 seconds:
 
 ```mermaid
-flowchart TD
+flowchart LR
     A["Developer: 'Add axios for HTTP requests'"] --> B["AI Agent runs: npm install axios@1.14.1"]
     B --> C["postinstall hook fires (T+0s)"]
     C --> D["Downloads plain-crypto-js phantom dependency"]
