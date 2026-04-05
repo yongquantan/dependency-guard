@@ -618,32 +618,73 @@ What the plugin gives you:
 - keeps forensic logs in `~/.dep-guard/logs/`
 - adds a `/dep-audit` command and a dependency-security skill inside Claude Code
 
-### Quick Install
+### Step 1: Get your tokens
 
-Once the plugin is published to the Claude Code marketplace:
+You need two free accounts. Do this before installing the plugin.
+
+**Socket.dev** (reputation checks):
+1. Go to [socket.dev](https://socket.dev) and sign up (free tier works)
+2. Go to your dashboard → API Tokens → Create token
+3. Copy the token (starts with `sktsec_`)
+
+**Modal** (sandbox analysis):
+1. Go to [modal.com](https://modal.com) and sign up (free tier works)
+2. Run `modal token new` in your terminal (or go to Settings → API Tokens)
+3. Copy the Token ID (starts with `ak-`) and Token Secret (starts with `as-`)
+
+### Step 2: Add tokens to your shell
+
+Add these lines to your `~/.zshrc` (or `~/.bashrc`):
 
 ```bash
-# From Claude Code
+export SOCKET_API_TOKEN="sktsec_your_token_here"
+export MODAL_TOKEN_ID="ak-your_token_id_here"
+export MODAL_TOKEN_SECRET="as-your_token_secret_here"
+```
+
+Then restart your terminal (or run `source ~/.zshrc`).
+
+### Step 3: Install the plugin
+
+Open Claude Code and run these commands:
+
+```
 /plugin marketplace add yongquantan/dependency-guard
 /plugin install dependency-guard@dependency-guard
 /reload-plugins
 ```
 
-### Configure
+### Step 4: Test it
 
-After install, add the plugin secrets in Claude Code:
+Ask Claude to install a known-malicious package:
 
-- `socket_api_token` for Socket.dev reputation checks
-- `modal_token_id` for Modal sandbox analysis
-- `modal_token_secret` for Modal sandbox analysis
+```
+install axios@1.14.1
+```
 
-Socket is optional but recommended. Modal is what powers the pre-install sandbox.
+You should see:
+```
+✗ DENY — axios: MALWARE
+  Safe version: axios@1.14.0
+```
 
-### What Happens On First Run
+Then try a safe package:
 
-On the first Claude session after install, DepGuard creates a small Python environment in `~/.dep-guard/.venv` and installs the Modal client there. After that, every package-install command goes through the plugin's `PreToolUse` hook before it can run on your machine.
+```
+install axios@1.14.0
+```
 
-If Socket is missing, the plugin skips reputation checks with a warning. If Modal is missing or unauthenticated, sandbox analysis cannot run and the plugin falls back to its configured hook behavior instead of pretending the install was verified.
+You should see the sandbox analysis run (spinners, file event monitoring, 0 signals) and the package installs normally.
+
+### What happens under the hood
+
+1. **First session after install** — DepGuard creates a Python venv at `~/.claude/plugins/data/dependency-guard-dependency-guard/.venv` and installs the Modal client. Takes ~30s, happens once.
+
+2. **Every `npm install` / `pip install`** — the PreToolUse hook intercepts it:
+   - Layer 1 (reputation): checks Socket.dev for malware flags and score. If blocked, suggests a safe version. Takes ~0.5s.
+   - Layer 2 (sandbox): spins up a Modal container, runs the install there, monitors filesystem/network/processes with `sb.watch()`. If clean, allows on host. Takes ~10-20s.
+
+3. **If tokens are missing** — the plugin tells you exactly what to set and where. It won't silently allow unverified installs.
 
 ### Local Plugin Development
 
