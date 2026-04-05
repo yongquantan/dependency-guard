@@ -17,15 +17,18 @@ RUNTIME_DIR="$PLUGIN_ROOT/runtime"
 
 # Load tokens from (in priority order):
 #   1. Plugin userConfig (CLAUDE_PLUGIN_OPTION_*)
-#   2. Already in environment (e.g., from shell profile)
-#   3. Shell profile (~/.zshrc or ~/.bashrc) — extract exports only
-#      (sourcing the full profile fails in non-interactive hooks due to
-#      oh-my-zsh, compdef, etc.)
-if [ -z "${SOCKET_API_TOKEN:-}" ] && [ -z "${CLAUDE_PLUGIN_OPTION_SOCKET_API_TOKEN:-}" ]; then
+#   2. Already in environment
+#   3. Shell profile (~/.zshrc or ~/.bashrc) — grep specific exports only
+#      (sourcing the full profile fails due to oh-my-zsh, compdef, etc.)
+#
+# Load ALL missing tokens from shell profile (not just when Socket is missing)
+_load_from_rc() {
     for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
         [ -f "$rc" ] && eval "$(grep -E '^export (SOCKET_API_TOKEN|MODAL_TOKEN_ID|MODAL_TOKEN_SECRET)=' "$rc" 2>/dev/null)" || true
     done
-fi
+}
+[ -z "${SOCKET_API_TOKEN:-}${CLAUDE_PLUGIN_OPTION_SOCKET_API_TOKEN:-}" ] && _load_from_rc
+[ -z "${MODAL_TOKEN_ID:-}${CLAUDE_PLUGIN_OPTION_MODAL_TOKEN_ID:-}" ] && _load_from_rc
 
 export SOCKET_API_TOKEN="${CLAUDE_PLUGIN_OPTION_SOCKET_API_TOKEN:-${SOCKET_API_TOKEN:-}}"
 export MODAL_TOKEN_ID="${CLAUDE_PLUGIN_OPTION_MODAL_TOKEN_ID:-${MODAL_TOKEN_ID:-}}"

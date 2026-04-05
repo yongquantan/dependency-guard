@@ -329,7 +329,9 @@ When the agent tries `npm install axios@1.14.1`:
 ```
 hook.sh receives JSON on stdin
   │
-  ├── Resolves .venv/bin/python3, sets PYTHONPATH, loads .env
+  ├── Resolves the runtime Python and environment
+  │   ├── Step folders use the repo `.venv` and may auto-load `.env`
+  │   └── The packaged plugin/runtime uses plugin config and `~/.dep-guard/.venv`
   └── Pipes JSON to pipeline.py
         │
         ├── parse_install_command("npm install axios@1.14.1")
@@ -571,7 +573,8 @@ dependency-guard/
 │   ├── commands/
 │   │   └── dep-audit.md
 │   ├── bin/
-│   │   └── dep-guard
+│   │   ├── dep-guard
+│   │   └── setup.sh
 │   └── settings.json
 │
 └── tests/
@@ -589,15 +592,17 @@ dependency-guard/
 
 ## Configuration
 
-All configuration is via environment variables. Copy `.env.example` to `.env` and fill in the values you need.
+For local/Codex setup, configuration is via environment variables. Copy `.env.example` to `.env` and fill in the values you need. For the Claude Code plugin, the same runtime values are provided through plugin user config and mapped to environment variables by `plugin/bin/dep-guard`.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `SOCKET_API_TOKEN` | No | (empty) | Socket.dev API token for reputation checks (free tier). Without it, Layer 1 is skipped with a warning. |
+| `MODAL_TOKEN_ID` | No | (empty) | Modal token ID for sandbox analysis. Required for sandbox-backed verification. |
+| `MODAL_TOKEN_SECRET` | No | (empty) | Modal token secret paired with `MODAL_TOKEN_ID`. |
 | `DEP_GUARD_SCORE_THRESHOLD` | No | `60` | Minimum Socket.dev score to allow a package. |
 | `DEP_GUARD_LOG_DIR` | No | `~/.dep-guard/logs` | Directory for audit logs and sandbox results. |
 
-**Python dependencies:** The code uses only stdlib except for `modal` (Steps 03-05). No LLM API keys required. No heavy frameworks.
+**Python dependencies:** The core runtime uses stdlib plus `modal` (Steps 03-05 / plugin runtime). `rich` is optional for nicer progress output; if unavailable, the runtime falls back to plain stderr logging. No LLM API keys are required.
 
 ---
 
@@ -615,10 +620,13 @@ What the plugin gives you:
 
 ### Quick Install
 
+Once the plugin is published to the Claude Code marketplace:
+
 ```bash
 # From Claude Code
 /plugin marketplace add yongquantan/dependency-guard
 /plugin install dependency-guard@dependency-guard
+/reload-plugins
 ```
 
 ### Configure
@@ -713,6 +721,8 @@ Dependency Guard's sandbox catches **behavioral compromise indicators** — unex
 ## Contributing
 
 This is an educational repo first and a tool second. Contributions that improve the teaching are as valuable as contributions that improve the code.
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for onboarding notes, contribution principles, and testing expectations.
 
 Ideas for contribution:
 - **Port to other agents** — Cursor `beforeShellExecution` hook implementation
