@@ -107,6 +107,8 @@ install axios@1.14.0
 
 You should see the sandbox analysis run (spinners, file event monitoring, 0 signals) and the package installs normally.
 
+NOTE: As of 5 April 2026 `axios@1.14.1` is pulled from the npm registry. Any downloads will re-target towards a safe stable version; this test is meant to trigger the Socket.dev reputation gate only.
+
 ### What happens under the hood
 
 1. **First session after install** — DepGuard creates a Python venv at `~/.claude/plugins/data/dependency-guard-dependency-guard/.venv` and installs the Modal client. Takes ~30s, happens once.
