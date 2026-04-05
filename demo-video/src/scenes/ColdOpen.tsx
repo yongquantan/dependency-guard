@@ -9,6 +9,7 @@ import {
 } from "remotion";
 import { Terminal } from "../components/Terminal";
 import { TypewriterText } from "../components/TypewriterText";
+import { KeyboardClicks } from "../components/KeyboardClicks";
 import { COLORS, MONO_FONT } from "../constants";
 
 export const ColdOpen: React.FC = () => {
@@ -60,6 +61,14 @@ export const ColdOpen: React.FC = () => {
           background: `radial-gradient(circle at center, ${COLORS.redGlow}, transparent 70%)`,
           opacity: pulseOpacity,
         }}
+      />
+
+      {/* Keyboard click sounds synced to typing */}
+      <KeyboardClicks
+        text="npm install axios@1.14.1"
+        startFrame={Math.floor(0.5 * fps)}
+        charsPerFrame={0.5}
+        volume={0.5}
       />
 
       <div

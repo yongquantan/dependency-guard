@@ -9,6 +9,7 @@ import {
 } from "remotion";
 import { Terminal } from "../components/Terminal";
 import { TypewriterText } from "../components/TypewriterText";
+import { KeyboardClicks } from "../components/KeyboardClicks";
 import { COLORS, MONO_FONT } from "../constants";
 
 const ScoreBadge: React.FC<{ delay: number }> = ({ delay }) => {
@@ -112,6 +113,14 @@ export const DepGuardBlock: React.FC = () => {
         justifyContent: "center",
       }}
     >
+      {/* Keyboard click sounds synced to typing */}
+      <KeyboardClicks
+        text="npm install axios@1.14.1"
+        startFrame={Math.floor(0.6 * fps)}
+        charsPerFrame={0.8}
+        volume={0.5}
+      />
+
       {/* Subtle green safety glow */}
       <AbsoluteFill
         style={{

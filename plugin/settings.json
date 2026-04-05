@@ -1,7 +1,5 @@
 {
   "env": {
-    "DEP_GUARD_SCORE_THRESHOLD": "60",
-    "DEP_GUARD_SKIP_LLM": "0",
-    "DEP_GUARD_LOG_DIR": "/tmp/dep-guard"
+    "DEP_GUARD_SCORE_THRESHOLD": "60"
   }
 }

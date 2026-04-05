@@ -1,6 +1,6 @@
 {
   "name": "dependency-guard",
-  "description": "Hook-based dependency security plugin for AI coding agents. Intercepts package installs, checks reputation, and analyzes behavior in Modal sandboxes before host execution.",
+  "description": "Supply chain security for AI coding agents. Intercepts package installs, checks reputation via Socket.dev, and analyzes behavior in Modal sandboxes — all before anything runs on your machine.",
   "version": "0.1.0",
   "author": {
     "name": "Yong Quan",
@@ -9,5 +9,19 @@
   "homepage": "https://github.com/yongquantan/dependency-guard",
   "repository": "https://github.com/yongquantan/dependency-guard",
   "license": "MIT",
-  "keywords": ["security", "supply-chain", "dependencies", "plugin", "hooks", "guardrails"]
+  "keywords": ["security", "supply-chain", "dependencies", "plugin", "hooks", "guardrails"],
+  "userConfig": {
+    "socket_api_token": {
+      "description": "Socket.dev API token for reputation checks (free at https://socket.dev)",
+      "sensitive": true
+    },
+    "modal_token_id": {
+      "description": "Modal token ID for sandbox analysis (run 'modal token new' at https://modal.com)",
+      "sensitive": true
+    },
+    "modal_token_secret": {
+      "description": "Modal token secret (from the same 'modal token new' command)",
+      "sensitive": true
+    }
+  }
 }
