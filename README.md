@@ -1,6 +1,6 @@
 # Dependency Guard: A Hook-Based Dependency Security Runtime for AI Coding Agents
 
-> From raw bash hooks to Modal sandboxes — an educational walkthrough of building a dependency security plugin for AI coding agents -- downloadable as a Claude Code plugin and Codex CLI hook.
+> From raw bash hooks to Modal sandboxes — an educational walkthrough of building a dependency security plugin for AI coding agents. Today the production install surface is the Claude Code plugin; Codex CLI hook support is still in progress.
 
 <p align="center">
   <img src="assets/architecture.svg" alt="DepGuard Architecture" width="700"/>
@@ -48,7 +48,7 @@
 
 DepGuard is a **hook-based dependency security plugin** for AI coding agents.
 
-It plugs into existing agent runtimes like Claude Code and Codex, intercepts package install commands, and adds two protections before anything runs on your host:
+It plugs into existing agent runtimes like Claude Code, intercepts package install commands, and adds two protections before anything runs on your host. Codex CLI support is under active development:
 
 - **Reputation gating** via Socket.dev
 - **Behavioral sandbox analysis** via Modal
@@ -400,11 +400,11 @@ The dependency guard pattern isn't specific to Claude Code. The *principle* — 
 | Agent | Hook Extension Point | Hook Wire Format | Sandbox Model | Blast Radius |
 |-------|----------------------|------------------|---------------|-------------|
 | **Claude Code** | `PreToolUse` hooks in `settings.json` | JSON on stdin, exit 2 to deny | None by default — runs on host | Full host access |
-| **OpenAI Codex CLI** | `PreToolUse` in `hooks.json` | Same JSON format (shared lineage) | Cloud: sandboxed. Local CLI: host | Varies by mode |
+| **OpenAI Codex CLI** | `PreToolUse` in `hooks.json` | Similar JSON format | Cloud: sandboxed. Local CLI: host | Varies by mode |
 | **Devin (Cognition)** | First-class Devbox VM with state machine fixtures | N/A — sandbox is the defense | Full VM isolation | Minimal |
 | **Cursor** | `beforeShellExecution` hooks (since v1.7) | Different format | None — runs on host | Full host access |
 
-**Codex CLI's hook engine was modeled directly on Claude Code's** — the internal source even calls it `ClaudeHooksEngine`. The JSON wire format (`tool_input.command`, `hook_event_name`, `session_id`, `hookSpecificOutput` with `permissionDecision`) is nearly identical. This means **DepGuard's hook scripts work with both agents out of the box**. In this repo, the packaged install surface is the Claude Code plugin, while the step folders remain the directly runnable reference implementation.
+**Codex CLI's hook engine appears to share lineage with Claude Code's**, and the JSON wire format is very close (`tool_input.command`, `hook_event_name`, `session_id`, `hookSpecificOutput` with `permissionDecision`). In practice, though, local Codex hook behavior is still inconsistent enough that this repo does **not** currently treat Codex support as production-ready. In this repo, the packaged install surface is the Claude Code plugin, while the step folders remain the directly runnable reference implementation.
 
 Note that Codex has two modes: **Codex Cloud** (sandboxed container, contained blast radius) and **Codex CLI** (runs locally on your machine, same host access as Claude Code). The local CLI is where DepGuard adds value — cloud Codex has containment built in.
 
@@ -525,8 +525,8 @@ If warned: agent sees systemMessage, can ask user
 ```
 dependency-guard/
 ├── bin/
-│   └── dep-guard                        # Shared launcher for Codex and local hooks
-├── codex-hooks.json.example             # Copy into .codex/hooks.json and update path
+│   └── dep-guard                        # Shared launcher used by local hook experiments
+├── codex-hooks.json.example             # Experimental Codex hook example
 ├── README.md
 ├── pyproject.toml                      # Python 3.9+, deps: modal
 ├── .env.example                        # Configuration template
@@ -652,16 +652,27 @@ The plugin is self-contained:
 
 The `supply-chain-review` skill is model-invoked — Claude automatically uses it when you ask about dependency security. The `/dep-audit` command triggers an on-demand security review.
 
-### Using with Codex via Hooks
+### Codex Hook Status
 
-Codex uses the same runtime through the shared launcher at `bin/dep-guard`.
+Codex uses the same runtime through the shared launcher at `bin/dep-guard`, and the repo includes [`codex-hooks.json.example`](./codex-hooks.json.example) as a reference config. However, **Codex CLI hook integration is still in progress**.
 
-1. Clone DepGuard somewhere stable on your machine.
-2. Copy `codex-hooks.json.example` into your project's `.codex/hooks.json`.
-3. Replace `/ABSOLUTE/PATH/TO/dependency-guard` with the actual clone path.
-4. Set `SOCKET_API_TOKEN`, `MODAL_TOKEN_ID`, and `MODAL_TOKEN_SECRET` in your shell.
+What currently works:
 
-On first run, `bin/dep-guard` bootstraps `~/.dep-guard/.venv`, then delegates to the same packaged runtime Claude Code uses. That keeps the Codex hook path lightweight while still sharing one engine.
+- invoking `bin/dep-guard` directly
+- sending a synthetic `PreToolUse` payload to the launcher
+- reusing the same reputation + sandbox runtime as the Claude Code plugin
+
+What is still unsettled:
+
+- whether all local Codex execution paths reliably emit `PreToolUse`
+- which Codex modes/surfaces actually honor repo-local `.codex/hooks.json`
+- whether the current Codex CLI build fully supports this integration end to end
+
+So for now:
+
+1. Treat `codex-hooks.json.example` as an experimental starting point.
+2. Treat the Claude Code plugin as the supported install surface.
+3. Expect the Codex integration notes in this repo to change as the hook path stabilizes.
 
 ---
 

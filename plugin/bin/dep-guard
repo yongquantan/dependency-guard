@@ -15,7 +15,15 @@ PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && p
 DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOME/.dep-guard}"
 RUNTIME_DIR="$PLUGIN_ROOT/runtime"
 
-# Map plugin user config to the env vars our scripts expect
+# Load tokens from (in priority order):
+#   1. Plugin userConfig (CLAUDE_PLUGIN_OPTION_*)
+#   2. Already in environment (e.g., from shell profile)
+#   3. Shell profile (~/.zshrc or ~/.bashrc) — Claude Code hooks may not inherit shell env
+if [ -z "${SOCKET_API_TOKEN:-}" ] && [ -z "${CLAUDE_PLUGIN_OPTION_SOCKET_API_TOKEN:-}" ]; then
+    [ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc" 2>/dev/null || true
+    [ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc" 2>/dev/null || true
+fi
+
 export SOCKET_API_TOKEN="${CLAUDE_PLUGIN_OPTION_SOCKET_API_TOKEN:-${SOCKET_API_TOKEN:-}}"
 export MODAL_TOKEN_ID="${CLAUDE_PLUGIN_OPTION_MODAL_TOKEN_ID:-${MODAL_TOKEN_ID:-}}"
 export MODAL_TOKEN_SECRET="${CLAUDE_PLUGIN_OPTION_MODAL_TOKEN_SECRET:-${MODAL_TOKEN_SECRET:-}}"
