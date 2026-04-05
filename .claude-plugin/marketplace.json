@@ -1,13 +1,18 @@
 {
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "dependency-guard",
-  "items": [
+  "description": "Supply chain security plugins for AI coding agents",
+  "owner": {
+    "name": "Yong Quan",
+    "email": "yongquan26@gmail.com"
+  },
+  "plugins": [
     {
       "name": "dependency-guard",
-      "description": "Supply chain security for AI coding agents. Intercepts package installs, checks reputation, and analyzes behavior in Modal sandboxes.",
-      "source": {
-        "type": "path",
-        "path": "../plugin"
-      }
+      "description": "Intercepts package installs, checks reputation via Socket.dev, and analyzes behavior in Modal sandboxes before anything runs on your machine.",
+      "category": "security",
+      "source": "./plugin",
+      "homepage": "https://github.com/yongquantan/dependency-guard"
     }
   ]
 }

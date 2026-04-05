@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Step 4: Sandbox Behavioral Analysis.
+Sandbox Behavioral Analysis.
 
 Runs the install command inside a Modal sandbox with real-time filesystem
 monitoring via sb.watch(), network connection checking, and process analysis.
@@ -71,6 +71,13 @@ OBFUSCATION_INDICATORS = [
     "require('http')", "require('https')",
     "require('net')", "require('dgram')",
 ]
+
+# Process names that belong to sandbox infrastructure or common package managers.
+INFRA_PROCS = {
+    "ps", "bash", "sort", "sleep", "dumb-init", "modal-daemon",
+    "cat", "sh", "tail", "head", "find", "ss", "grep",
+    "npm", "node", "pip", "pip3", "python", "python3", "uv", "yarn", "pnpm", "bun",
+}
 
 
 def _build_image(ecosystem: str) -> "modal.Image":
@@ -213,33 +220,51 @@ def analyze_watch_events(events: list) -> list:
     return signals
 
 
+def _find_orphan_processes(pre_procs: set[str], post_procs: set[str]) -> set[str]:
+    """Return post-install processes that do not belong to known infrastructure."""
+    orphans = set()
+    for proc in (post_procs - pre_procs - INFRA_PROCS):
+        if proc.startswith("npm ") or proc.startswith("pip ") or proc.startswith("node "):
+            continue
+        orphans.add(proc)
+    return orphans
+
+
+def collect_process_signals(sb: "modal.Sandbox", pre_procs: set[str]) -> tuple[list[dict], set[str]]:
+    """Collect orphaned-process signals before sandbox cleanup."""
+    post_procs = _take_proc_baseline(sb)
+    orphans = _find_orphan_processes(pre_procs, post_procs)
+    if not orphans:
+        return [], set()
+
+    details = _exec(sb, "bash", "-c", "ps aux --no-headers 2>/dev/null | grep -v 'ps aux'")
+    return ([{
+        "type": "background_process_after_install",
+        "severity": "critical",
+        "detail": "Orphaned processes: {}".format(sorted(orphans)),
+        "process_list": details[:500],
+    }], orphans)
+
+
+def cleanup_processes(sb: "modal.Sandbox") -> None:
+    """Kill remaining non-infrastructure processes before post-install analysis."""
+    _exec(sb, "bash", "-c",
+        "kill -9 $(ps -eo pid,comm --no-headers | "
+        "grep -v -E 'dumb-init|modal-daemon|sleep 172800|bash|ps|kill|grep' | "
+        "awk '{print $1}') 2>/dev/null || true", timeout=5)
+
+
 def analyze_sandbox(
     sb: "modal.Sandbox",
     watch_events: list,
-    pre_procs: set,
     ecosystem: str,
 ) -> list:
     """
     Run all post-install checks.
-    Combines watch events with network/process/script analysis.
+    Combines watch events with network and script analysis.
     """
     # Start with file watch signals
     signals = analyze_watch_events(watch_events)
-
-    # --- Background processes ---
-    post_procs_raw = _exec(sb, "bash", "-c",
-        "ps -eo comm --no-headers 2>/dev/null | sort -u")
-    post_procs = set(post_procs_raw.split("\n")) - {""}
-    new_procs = post_procs - pre_procs - {"ps", "bash", "sort"}
-    if new_procs:
-        details = _exec(sb, "bash", "-c",
-            "ps aux --no-headers 2>/dev/null | grep -v 'ps aux'")
-        signals.append({
-            "type": "background_process_after_install",
-            "severity": "critical",
-            "detail": "New processes: {}".format(sorted(new_procs)),
-            "process_list": details[:500],
-        })
 
     # --- Network connections ---
     conns_raw = _exec(sb, "bash", "-c",
@@ -489,29 +514,11 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         else:
             progress.done("Install finished (exit code {})".format(exit_code))
 
-        # Check for orphaned background processes
-        post_procs = _take_proc_baseline(sb)
-        # Exclude: sandbox infra + the package manager itself (may still be running on timeout)
-        infra_procs = {"ps", "bash", "sort", "sleep", "dumb-init", "modal-daemon",
-                        "cat", "sh", "tail", "head", "find", "ss", "grep",
-                        "npm", "node", "pip", "pip3", "python", "python3", "uv", "yarn", "pnpm", "bun"}
-        # Also exclude truncated npm process names like "npm install cli"
-        orphans = set()
-        for proc in (post_procs - pre_procs - infra_procs):
-            if proc.startswith("npm ") or proc.startswith("pip ") or proc.startswith("node "):
-                continue  # package manager still running — not a malicious orphan
-            orphans.add(proc)
+        process_signals, orphans = collect_process_signals(sb, pre_procs)
         if orphans:
-            # Get details before killing
-            orphan_details = _exec(sb, "bash", "-c",
-                "ps aux --no-headers 2>/dev/null | grep -v 'ps aux'")
             progress.warn("Orphaned processes found: {}, killing...".format(sorted(orphans)))
 
-        # Kill ALL non-infrastructure processes (clean up before analysis)
-        _exec(sb, "bash", "-c",
-            "kill -9 $(ps -eo pid,comm --no-headers | "
-            "grep -v -E 'dumb-init|modal-daemon|sleep 172800|bash|ps|kill|grep' | "
-            "awk '{print $1}') 2>/dev/null || true", timeout=5)
+        cleanup_processes(sb)
         time.sleep(1)
 
         # Stop watchers and collect events
@@ -520,16 +527,8 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
 
         # Build signals from watch events + analysis
         with progress.status("Analyzing: file events, network, processes..."):
-            signals = analyze_sandbox(sb, watch_events, set(), ecosystem)
-
-        # Add orphan signal (only non-installer processes — npm/pip still running is not suspicious)
-        if orphans:
-            signals.append({
-                "type": "background_process_after_install",
-                "severity": "critical",
-                "detail": "Orphaned processes: {}".format(sorted(orphans)),
-                "process_list": orphan_details[:500] if orphans else "",
-            })
+            signals = analyze_sandbox(sb, watch_events, ecosystem)
+        signals.extend(process_signals)
 
         # Killed early = suspicious activity during install
         if killed_early:

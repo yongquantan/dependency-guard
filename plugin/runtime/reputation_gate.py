@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Step 2: Reputation Gating — PreToolUse hook.
+Reputation Gating — PreToolUse hook.
 
 Checks package reputation via Socket.dev API before allowing install.
 This is a GUIDE (feedforward control) — it prevents bad outcomes before they happen.
