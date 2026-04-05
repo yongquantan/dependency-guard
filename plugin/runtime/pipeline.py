@@ -23,7 +23,7 @@ from typing import Any, Dict, List
 from reputation_gate import (
     parse_install_command, check_socket_score, get_safe_version, SCORE_THRESHOLD
 )
-from snapshot_diff import run_in_sandbox
+from sandbox_runtime import run_in_sandbox
 
 LOG_DIR = Path(os.environ.get(
     "DEP_GUARD_LOG_DIR",

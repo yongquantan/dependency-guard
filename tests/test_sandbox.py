@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "steps" / "04-sandbox-analysis"))
 
-from snapshot_diff import make_decision
+from decision_engine import make_decision
 
 
 class TestMakeDecision:

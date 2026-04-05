@@ -1,6 +1,6 @@
 {
   "name": "dependency-guard",
-  "description": "Supply chain security for AI coding agents. Intercepts package installs, checks reputation via Socket.dev, and analyzes behavior in Modal sandboxes before anything runs on your machine.",
+  "description": "A dependency security plugin for Claude Code. DepGuard intercepts package installs, checks reputation with Socket.dev, runs installs in a Modal sandbox, and blocks suspicious behavior before it reaches your machine.",
   "version": "0.1.0",
   "author": {
     "name": "Yong Quan",
@@ -9,7 +9,7 @@
   "homepage": "https://github.com/yongquantan/dependency-guard",
   "repository": "https://github.com/yongquantan/dependency-guard",
   "license": "MIT",
-  "keywords": ["security", "supply-chain", "dependencies", "plugin", "hooks", "guardrails"],
+  "keywords": ["security", "supply-chain", "dependencies", "claude-code", "plugin", "hooks", "guardrails", "modal", "socket.dev"],
   "userConfig": {
     "socket_api_token": {
       "title": "Socket.dev API Token",

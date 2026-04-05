@@ -257,27 +257,24 @@ This step is sandbox-only. It does **not** include reputation gating yet. If Mod
 This is the **core contribution** of the repo. The sandbox runs the install, then a battery of checks analyze what happened inside:
 
 ```python
-# steps/04-sandbox-analysis/snapshot_diff.py (analysis engine)
+# steps/04-sandbox-analysis/ (split by concern)
 
 WATCHED_DIRS = ["/tmp", "/var/tmp", "/root", "/etc", "/opt", "/dev/shm"]
 
-def analyze_sandbox(sb, pre_files, pre_procs, ecosystem) -> list[dict]:
-    """Run all post-install checks inside the sandbox."""
-    signals = []
+def run_install_in_sandbox(command, cwd, ecosystem) -> SandboxArtifacts:
+    """Spawn Modal sandbox, run install, return raw artifacts."""
+    ...
 
-    # 1. Filesystem diff: new files in system dirs
-    post_files = _take_manifest(sb)
-    new_files = sorted(post_files - pre_files)
-    if new_files:
-        signals.append({"type": "filesystem_write_outside_workspace", "severity": "high", ...})
-
-    # 2. New executable files in system dirs
-    # 3. Background processes that outlive the install
-    # 4. Network connections (ss) to non-registry hosts
-    # 5. Postinstall script content analysis (obfuscation indicators)
+def collect_signals(artifacts, ecosystem, exec_fn) -> list[dict]:
+    """Turn raw artifacts into normalized security signals."""
+    signals = analyze_watch_events(artifacts.watch_events)
+    signals.extend(collect_process_signals(...))
+    signals.extend(collect_network_signals(exec_fn))
+    signals.extend(collect_script_signals(ecosystem, exec_fn))
+    signals.extend(collect_timeout_signals(...))
     return signals
 
-def make_decision(signals: list[dict]) -> dict:
+def make_decision(signals) -> dict:
     """Any critical -> DENY. 2+ high -> DENY. 1 high -> WARN. None -> ALLOW."""
     ...
 ```
@@ -296,7 +293,7 @@ The decision engine is a heuristic: any critical-severity signal (unexpected net
 # steps/05-pipeline/pipeline.py (architecture)
 
 from reputation_gate import parse_install_command, check_socket_score, get_safe_version
-from snapshot_diff import run_in_sandbox
+from sandbox_runtime import run_in_sandbox
 
 def main():
     # 1. Parse the install command
@@ -468,16 +465,13 @@ export SOCKET_API_TOKEN="your-token"
 echo '{"tool_input":{"command":"npm install axios"}}' | bash steps/02-reputation-gate/hook.sh
 
 # Step 03: sandbox pass/fail — runs install in Modal with no deep analysis
-echo '{"tool_input":{"command":"npm install axios"},"session_id":"test3","cwd":"'$(pwd)'"}' \
-  | bash steps/03-modal-sandbox/hook.sh
+echo '{"tool_input":{"command":"npm install axios"},"session_id":"test3","cwd":"'$(pwd)'"}' | bash steps/03-modal-sandbox/hook.sh
 
 # Step 04: full sandbox analysis — installs in container, analyzes, returns verdict
-echo '{"tool_input":{"command":"npm install axios"},"session_id":"test1","cwd":"'$(pwd)'"}' \
-  | bash steps/04-sandbox-analysis/hook.sh
+echo '{"tool_input":{"command":"npm install axios"},"session_id":"test1","cwd":"'$(pwd)'"}' | bash steps/04-sandbox-analysis/hook.sh
 
 # Step 05: composed pipeline — reputation + sandbox together
-echo '{"tool_input":{"command":"npm install axios"},"session_id":"test5","cwd":"'$(pwd)'"}' \
-  | bash steps/05-pipeline/hook.sh
+echo '{"tool_input":{"command":"npm install axios"},"session_id":"test5","cwd":"'$(pwd)'"}' | bash steps/05-pipeline/hook.sh
 ```
 
 The educational steps stay directly runnable. The packaged install surface is the Claude Code plugin in `plugin/`.
@@ -530,6 +524,9 @@ If warned: agent sees systemMessage, can ask user
 
 ```
 dependency-guard/
+├── bin/
+│   └── dep-guard                        # Shared launcher for Codex and local hooks
+├── codex-hooks.json.example             # Copy into .codex/hooks.json and update path
 ├── README.md
 ├── pyproject.toml                      # Python 3.9+, deps: modal
 ├── .env.example                        # Configuration template
@@ -549,13 +546,19 @@ dependency-guard/
 │   │
 │   ├── 04-sandbox-analysis/            # + Layer 2b: sb.watch() behavioral analysis
 │   │   ├── hook.sh
-│   │   └── snapshot_diff.py
+│   │   ├── sandbox_runtime.py
+│   │   ├── signal_collection.py
+│   │   ├── decision_engine.py
+│   │   └── models.py
 │   │
 │   └── 05-pipeline/                    # Final composed security engine
 │       ├── hook.sh
 │       ├── pipeline.py
 │       ├── reputation_gate.py
-│       └── snapshot_diff.py
+│       ├── sandbox_runtime.py
+│       ├── signal_collection.py
+│       ├── decision_engine.py
+│       └── models.py
 │
 ├── plugin/                             # Self-contained Claude Code plugin
 │   ├── .claude-plugin/
@@ -600,26 +603,65 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 
 ## Using as a Claude Code Plugin
 
-Everything in the `steps/` directory is educational. The top-level `plugin/` directory is the real downloadable Claude Code install surface.
+Everything in `steps/` is the build-up. `plugin/` is the real install surface.
+
+What the plugin gives you:
+
+- intercepts package installs before they run on your host
+- checks package reputation with Socket.dev
+- runs the install in a Modal sandbox before allowing it locally
+- keeps forensic logs in `~/.dep-guard/logs/`
+- adds a `/dep-audit` command and a dependency-security skill inside Claude Code
 
 ### Quick Install
 
 ```bash
-# From Claude Code:
+# From Claude Code
 /plugin marketplace add yongquantan/dependency-guard
 /plugin install dependency-guard@dependency-guard
+```
 
-# For local plugin development:
+### Configure
+
+After install, add the plugin secrets in Claude Code:
+
+- `socket_api_token` for Socket.dev reputation checks
+- `modal_token_id` for Modal sandbox analysis
+- `modal_token_secret` for Modal sandbox analysis
+
+Socket is optional but recommended. Modal is what powers the pre-install sandbox.
+
+### What Happens On First Run
+
+On the first Claude session after install, DepGuard creates a small Python environment in `~/.dep-guard/.venv` and installs the Modal client there. After that, every package-install command goes through the plugin's `PreToolUse` hook before it can run on your machine.
+
+If Socket is missing, the plugin skips reputation checks with a warning. If Modal is missing or unauthenticated, sandbox analysis cannot run and the plugin falls back to its configured hook behavior instead of pretending the install was verified.
+
+### Local Plugin Development
+
+```bash
 claude --plugin-dir ./plugin
 ```
 
-### Plugin Structure
+The plugin is self-contained:
 
-The plugin is self-contained. See `plugin/hooks/hooks.json` for the hook configuration, `plugin/bin/dep-guard` for the launcher, `plugin/runtime/` for the bundled runtime, and `plugin/.claude-plugin/plugin.json` for the manifest.
+- `plugin/.claude-plugin/plugin.json` is the marketplace manifest
+- `plugin/hooks/hooks.json` wires SessionStart and PreToolUse
+- `plugin/bin/dep-guard` is the launcher
+- `plugin/runtime/` is the bundled security engine
 
 The `supply-chain-review` skill is model-invoked — Claude automatically uses it when you ask about dependency security. The `/dep-audit` command triggers an on-demand security review.
 
-For Codex, the same engine still applies, but the primary packaged install surface in this repo is the Claude Code plugin.
+### Using with Codex via Hooks
+
+Codex uses the same runtime through the shared launcher at `bin/dep-guard`.
+
+1. Clone DepGuard somewhere stable on your machine.
+2. Copy `codex-hooks.json.example` into your project's `.codex/hooks.json`.
+3. Replace `/ABSOLUTE/PATH/TO/dependency-guard` with the actual clone path.
+4. Set `SOCKET_API_TOKEN`, `MODAL_TOKEN_ID`, and `MODAL_TOKEN_SECRET` in your shell.
+
+On first run, `bin/dep-guard` bootstraps `~/.dep-guard/.venv`, then delegates to the same packaged runtime Claude Code uses. That keeps the Codex hook path lightweight while still sharing one engine.
 
 ---
 

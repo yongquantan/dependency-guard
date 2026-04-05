@@ -31,7 +31,7 @@ fi
 echo "[dep-guard] $(date -Iseconds) PRE: $COMMAND" >> "$LOG_DIR/installs.log"
 
 # Sandbox behavioral analysis (no reputation check — that's Step 2)
-RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/snapshot_diff.py")
+RESULT=$(echo "$INPUT" | $PYTHON "$SCRIPT_DIR/sandbox_runtime.py")
 
 if [ -z "$RESULT" ]; then
     echo '{"systemMessage":"⚠️ DepGuard sandbox analysis produced no output. Proceeding."}'

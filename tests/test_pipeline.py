@@ -4,8 +4,8 @@ Tests for the Dependency Guard pipeline.
 
 Tests the components that can be tested without external API calls:
   - Install command parsing (reputation_gate.parse_install_command)
-  - Filesystem snapshotting and diffing (snapshot_diff)
-  - Diff classification logic (verdict routing)
+  - Signal classification and policy decisions
+  - Sandbox fallback behavior when Modal is unavailable
 
 Run with: python3 -m pytest tests/test_pipeline.py -v
 """
@@ -230,24 +230,24 @@ class TestSnapshotDiff:
     """Test the Modal sandbox analysis module."""
 
     def test_make_decision_no_signals(self):
-        from snapshot_diff import make_decision
+        from decision_engine import make_decision
         result = make_decision([])
         assert result["action"] == "allow"
 
     def test_make_decision_critical_denies(self):
-        from snapshot_diff import make_decision
+        from decision_engine import make_decision
         signals = [{"severity": "critical", "type": "unexpected_network_connection", "detail": "1.2.3.4"}]
         result = make_decision(signals)
         assert result["action"] == "deny"
 
     def test_make_decision_single_high_warns(self):
-        from snapshot_diff import make_decision
+        from decision_engine import make_decision
         signals = [{"severity": "high", "type": "filesystem_write_outside_workspace", "detail": "/tmp/evil"}]
         result = make_decision(signals)
         assert result["action"] == "warn"
 
     def test_make_decision_two_high_denies(self):
-        from snapshot_diff import make_decision
+        from decision_engine import make_decision
         signals = [
             {"severity": "high", "type": "filesystem_write_outside_workspace", "detail": "/tmp/evil"},
             {"severity": "high", "type": "new_executable_created", "detail": "/tmp/evil2"},
@@ -257,7 +257,7 @@ class TestSnapshotDiff:
 
     def test_deny_without_modal(self):
         """run_in_sandbox should deny and flag modal_not_configured if modal is missing."""
-        from snapshot_diff import run_in_sandbox, HAS_MODAL
+        from sandbox_runtime import run_in_sandbox, HAS_MODAL
         if not HAS_MODAL:
             result = run_in_sandbox("npm install axios", "/tmp", "npm")
             assert result["decision"] == "deny"

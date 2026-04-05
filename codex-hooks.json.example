@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"/ABSOLUTE/PATH/TO/dependency-guard/bin/dep-guard\"",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

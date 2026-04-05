@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Shared launcher for local hook integrations like Codex.
+# Reuses the packaged runtime under plugin/ while bootstrapping a persistent
+# data dir and first-run Python environment outside Claude Code.
+set -euo pipefail
+
+REPO_ROOT="${DEP_GUARD_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+PLUGIN_ROOT="$REPO_ROOT/plugin"
+DATA_DIR="${DEP_GUARD_DATA_DIR:-$HOME/.dep-guard}"
+
+export CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT"
+export CLAUDE_PLUGIN_DATA="$DATA_DIR"
+
+# Bootstrap the shared runtime environment on first run.
+if [ ! -d "$DATA_DIR/.venv" ]; then
+    bash "$PLUGIN_ROOT/bin/setup.sh" >/dev/null
+fi
+
+exec bash "$PLUGIN_ROOT/bin/dep-guard"
