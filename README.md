@@ -329,6 +329,75 @@ def main():
 
 **What you learn:** How to compose multiple harness layers into a single pipeline, fail-safe design (never silently disengage), and how reputation + sandbox cover different time windows (known threats vs zero-days).
 
+### How the Pipeline Runs End-to-End
+
+When the agent tries `npm install axios@1.14.1`:
+
+```
+hook.sh receives JSON on stdin
+  │
+  ├── Resolves .venv/bin/python3, sets PYTHONPATH, loads .env
+  └── Pipes JSON to pipeline.py
+        │
+        ├── parse_install_command("npm install axios@1.14.1")
+        │   → [{ecosystem: "npm", name: "axios", version: "1.14.1"}]
+        │
+        ├── LAYER 1: check_socket_score("npm", "axios", "1.14.1")
+        │   ├── GET /v0/npm/axios/1.14.1/score → depscore: 0.39 (39/100)
+        │   ├── GET /v0/npm/axios/1.14.1/issues → type: "malware" ✗
+        │   ├── get_safe_version("npm", "axios")
+        │   │   └── npm view axios version → "1.14.0"
+        │   └── DENY: "axios: MALWARE. Safe version: axios@1.14.0"
+        │
+        └── LAYER 2: SKIPPED (Layer 1 already denied)
+```
+
+When the agent tries `npm install axios@1.7.9` (safe version):
+
+```
+        ├── LAYER 1: check_socket_score("npm", "axios", "1.7.9")
+        │   ├── score: 70/100 ✓
+        │   ├── issues: no malware ✓
+        │   └── PASS
+        │
+        ├── LAYER 2: run_in_sandbox("npm install axios@1.7.9")
+        │   ├── modal.Sandbox.create() → gVisor container
+        │   ├── Copy package.json, lockfiles into sandbox
+        │   ├── Start sb.watch() on /tmp, /root, /etc, /opt, /var/tmp, /dev/shm
+        │   ├── Run install (60s timeout)
+        │   │   └── npm install finishes in 3s, exit code 0
+        │   ├── Check for orphaned processes → none
+        │   ├── Stop watchers → 96 events → filter benign → 0 suspicious
+        │   ├── Check network (ss -tnp) → only registry traffic
+        │   ├── Check postinstall scripts → none found
+        │   ├── make_decision([]) → ALLOW
+        │   └── sb.terminate()
+        │
+        └── ALLOW → agent proceeds to install on host
+```
+
+When sandbox catches something (e.g., a zero-day not yet flagged by Socket.dev):
+
+```
+        ├── LAYER 1: PASS (not yet in Socket.dev's database)
+        │
+        ├── LAYER 2: run_in_sandbox("npm install evil-pkg@1.0.0")
+        │   ├── sb.watch() captures:
+        │   │   ├── Create: /tmp/.evil-staging/payload.bin (SUSPICIOUS)
+        │   │   ├── Create→Delete: /workspace/.../postinstall.js (ANTI-FORENSICS)
+        │   │   └── Create: /root/.evil-creds (SUSPICIOUS)
+        │   ├── Orphaned processes: sleep 300 (CRITICAL)
+        │   ├── Network: SYN-SENT to 192.0.2.1:8000 (CRITICAL)
+        │   ├── Postinstall: contains eval(, child_process (SUSPICIOUS)
+        │   ├── make_decision([2 critical, 2 high]) → DENY
+        │   ├── get_safe_version("npm", "evil-pkg") → "0.9.0"
+        │   └── DENY: "4 signals. Safe version: evil-pkg@0.9.0"
+        │
+        └── DENY → agent blocked, user informed
+```
+
+Every deny — whether from reputation or sandbox — tells the user what to install instead.
+
 ---
 
 ## Cross-Agent Comparison

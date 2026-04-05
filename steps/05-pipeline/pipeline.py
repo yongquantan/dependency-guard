@@ -121,6 +121,14 @@ def main():
         sys.exit(0)
 
     # --- Output decision ---
+    # If sandbox denied or warned, suggest a safe version to close the loop
+    if decision in ("deny", "warn") and packages:
+        for pkg in packages:
+            safe_ver = get_safe_version(pkg["ecosystem"], pkg["name"])
+            if safe_ver and safe_ver != pkg["version"]:
+                reason += "\n\nSuggested safe version: {}@{}".format(pkg["name"], safe_ver)
+                break
+
     progress.result(decision)
     if decision == "deny":
         output = {
