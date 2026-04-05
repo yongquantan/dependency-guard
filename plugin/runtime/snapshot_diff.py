@@ -399,7 +399,10 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
             "decision": "deny",
             "reason": (
                 "Modal is not installed — DepGuard cannot verify this package is safe.\n\n"
-                "To enable sandbox analysis: uv sync && modal setup\n\n"
+                "To enable, add to your shell profile (~/.zshrc):\n"
+                "  export MODAL_TOKEN_ID=\"your-id\"\n"
+                "  export MODAL_TOKEN_SECRET=\"your-secret\"\n"
+                "Get tokens at https://modal.com\n\n"
                 "If you want to proceed WITHOUT sandbox protection, the user must "
                 "explicitly approve this install."
             ),

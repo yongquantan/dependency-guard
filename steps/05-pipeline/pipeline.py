@@ -123,10 +123,12 @@ def main():
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "deny",
                     "permissionDecisionReason": (
-                        "DepGuard: Neither Socket.dev nor Modal sandbox is configured.\n"
-                        "Cannot verify package safety. Configure at least one:\n"
-                        "  - SOCKET_API_TOKEN in .env (free at https://socket.dev)\n"
-                        "  - Modal sandbox: uv sync && modal setup"
+                        "DepGuard: No API tokens configured.\n"
+                        "Cannot verify package safety. Add these to your shell profile (~/.zshrc):\n"
+                        "  export SOCKET_API_TOKEN=\"your-token\"   # free at https://socket.dev\n"
+                        "  export MODAL_TOKEN_ID=\"your-id\"        # from https://modal.com\n"
+                        "  export MODAL_TOKEN_SECRET=\"your-secret\"\n\n"
+                        "Then restart your terminal."
                     ),
                 }
             }
@@ -139,7 +141,7 @@ def main():
             msg = (
                 "DepGuard: Modal sandbox is not configured. "
                 "Reputation check passed but behavioral analysis was skipped. "
-                "To enable sandbox: uv sync && modal setup."
+                "To enable sandbox, add to ~/.zshrc: export MODAL_TOKEN_ID=\"...\" and MODAL_TOKEN_SECRET=\"...\". Get tokens at https://modal.com"
             )
             json.dump({"systemMessage": msg}, sys.stdout)
             progress.result("warn", "Modal not configured, reputation-only mode")

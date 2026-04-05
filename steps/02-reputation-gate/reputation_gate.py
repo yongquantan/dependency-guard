@@ -282,8 +282,8 @@ def main():
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
                     "Dependency Guard: SOCKET_API_TOKEN is not configured.\n"
-                    "Cannot verify package reputation. Set your token in .env:\n"
-                    "  SOCKET_API_TOKEN=\"your-token-here\"\n\n"
+                    "Cannot verify package reputation. Add to your shell profile (~/.zshrc):\n"
+                    "  export SOCKET_API_TOKEN=\"your-token\"\n\n"
                     "Get a free token at https://socket.dev"
                 ),
             }
