@@ -3,12 +3,11 @@
 # PreToolUse ONLY — delegates to pipeline.py which composes all layers.
 #
 # What's new vs Step 4:
-#   - Single pipeline.py entry point composes reputation + sandbox + LLM
+#   - Single pipeline.py entry point composes reputation + sandbox
 #   - Fail-safe parsing: unrecognized install commands still get sandboxed
 #   - Structured audit logging
 #
 # Works with both Claude Code and Codex CLI.
-# See claude-hooks.json / codex-hooks.json for agent-specific configs.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

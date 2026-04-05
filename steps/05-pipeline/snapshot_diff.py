@@ -34,8 +34,8 @@ except ImportError:
 
 # --- Configuration ---
 
-SANDBOX_TIMEOUT = 300       # 5 min max sandbox lifetime
-INSTALL_TIMEOUT = 180       # 3 min for the install itself
+SANDBOX_TIMEOUT = 90        # Hook budget stays under the 90s PreToolUse timeout
+INSTALL_TIMEOUT = 60        # 60s max install budget inside the sandbox
 ANALYSIS_TIMEOUT = 30       # 30 sec per analysis command
 LOG_DIR = Path.home() / ".dep-guard" / "logs"
 
@@ -432,8 +432,8 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         #   - If suspicious event found → kill immediately
         #   - If only benign events → keep waiting (up to MAX_TIMEOUT)
         #   - If no events and no completion after INITIAL_TIMEOUT → stop
-        INITIAL_TIMEOUT = 60    # base timeout
-        MAX_TIMEOUT = 180       # max for large-but-clean packages
+        INITIAL_TIMEOUT = 30    # base timeout before considering an extension
+        MAX_TIMEOUT = 60        # hard stop so the hook stays responsive
         CHECK_INTERVAL = 5      # seconds between checks
 
         proc = sb.exec("bash", "-c",

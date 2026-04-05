@@ -30,7 +30,10 @@ from reputation_gate import (
 )
 from snapshot_diff import run_in_sandbox
 
-LOG_DIR = Path.home() / ".dep-guard" / "logs"
+LOG_DIR = Path(os.environ.get(
+    "DEP_GUARD_LOG_DIR",
+    str(Path.home() / ".dep-guard" / "logs"),
+))
 
 
 def main():

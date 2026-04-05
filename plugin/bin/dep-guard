@@ -13,26 +13,22 @@ set -euo pipefail
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOME/.dep-guard}"
-PIPELINE_DIR="$PLUGIN_ROOT/../steps/05-pipeline"
+RUNTIME_DIR="$PLUGIN_ROOT/runtime"
 
 # Map plugin user config to the env vars our scripts expect
 export SOCKET_API_TOKEN="${CLAUDE_PLUGIN_OPTION_SOCKET_API_TOKEN:-${SOCKET_API_TOKEN:-}}"
 export MODAL_TOKEN_ID="${CLAUDE_PLUGIN_OPTION_MODAL_TOKEN_ID:-${MODAL_TOKEN_ID:-}}"
 export MODAL_TOKEN_SECRET="${CLAUDE_PLUGIN_OPTION_MODAL_TOKEN_SECRET:-${MODAL_TOKEN_SECRET:-}}"
 
-# Use the plugin's venv if it exists, otherwise fall back to repo venv or system python
+# Use the plugin's venv if it exists, otherwise fall back to system python
 if [ -x "$DATA_DIR/.venv/bin/python3" ]; then
     PYTHON="$DATA_DIR/.venv/bin/python3"
-elif [ -x "$PLUGIN_ROOT/../.venv/bin/python3" ]; then
-    PYTHON="$PLUGIN_ROOT/../.venv/bin/python3"
 else
     PYTHON="python3"
 fi
 
-export PYTHONPATH="$PLUGIN_ROOT/../lib:${PYTHONPATH:-}"
+export PYTHONPATH="$RUNTIME_DIR:${PYTHONPATH:-}"
 export DEP_GUARD_LOG_DIR="${DATA_DIR}/logs"
+export DEP_GUARD_PYTHON="$PYTHON"
 
-# Auto-load .env if present (for local dev — plugin users use userConfig instead)
-[ -f "$PLUGIN_ROOT/../.env" ] && set -a && source "$PLUGIN_ROOT/../.env" && set +a
-
-exec bash "$PIPELINE_DIR/hook.sh"
+exec bash "$RUNTIME_DIR/hook.sh"

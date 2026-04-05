@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/dep-guard\"",
-            "timeout": 300,
+            "timeout": 90,
             "statusMessage": "DepGuard: analyzing package install..."
           }
         ]

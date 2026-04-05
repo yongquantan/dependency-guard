@@ -9,7 +9,7 @@ the safety of their installed packages, use this skill.
 2. **Pinned versions** — Are dependencies pinned to exact versions (not ranges)?
 3. **Install scripts** — Run `npm pkg get scripts.postinstall` or check `setup.py` for install-time code execution.
 4. **Known vulnerabilities** — Run `npm audit` or `pip audit` if available.
-5. **Forensic logs** — Check `~/.dep-guard/snapshots/` for recent audit logs from Dependency Guard.
+5. **Forensic logs** — Check `~/.dep-guard/logs/` for recent audit logs from Dependency Guard.
 
 ## Recent attack patterns to watch for
 

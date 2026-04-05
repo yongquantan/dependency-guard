@@ -1,8 +1,26 @@
 # Dependency Guard: A Hook-Based Dependency Security Plugin for AI Coding Agents
 
-> From raw bash hooks to Modal sandboxes — an educational walkthrough of building a dependency security plugin for AI coding agents.
+> From raw bash hooks to Modal sandboxes — an educational walkthrough of building a dependency security plugin for AI coding agents -- downloadable as a Claude Code plugin and Codex CLI hook.
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="DepGuard Architecture" width="700"/>
+</p>
 
 **TL;DR:** AI coding agents run `npm install` and `pip install` on your machine with your credentials. This repo shows how to build a hook-based dependency security plugin from first principles: intercept installs, check reputation via Socket.dev, run them inside ephemeral Modal sandboxes, and block suspicious behavior before anything touches your host.
+
+### What it looks like
+
+**Malicious package blocked — safe version suggested:**
+
+<p align="center">
+  <img src="assets/terminal-deny.svg" alt="DepGuard blocking axios@1.14.1" width="650"/>
+</p>
+
+**Clean package analyzed and allowed:**
+
+<p align="center">
+  <img src="assets/terminal-allow.svg" alt="DepGuard allowing express" width="650"/>
+</p>
 
 ---
 
@@ -17,7 +35,6 @@
     - [Step 3: Modal Sandbox Basics](#step-3-modal-sandbox-basics)
     - [Step 4: Sandbox Behavioral Analysis](#step-4-sandbox-behavioral-analysis)
     - [Step 5: The Composed Pipeline](#step-5-the-composed-pipeline)
-    - [Step 6: Packaging for Real Agent Use](#step-6-packaging-for-real-agent-use)
 5. [Cross-Agent Comparison](#cross-agent-comparison)
 6. [Getting Started](#getting-started)
 7. [Architecture](#architecture)
@@ -42,24 +59,29 @@ It is best thought of as a **plugin**, **hook pack**, or **guardrail layer**.
 
 ## The Threat Model
 
+The axios attack (March 31, 2026) — a DPRK-linked group hijacked a maintainer account and published trojanized versions. The postinstall hook dropped a cross-platform RAT in under 2 seconds:
+
+```mermaid
+flowchart TD
+    A["Developer: 'Add axios for HTTP requests'"] --> B["AI Agent runs: npm install axios@1.14.1"]
+    B --> C["postinstall hook fires (T+0s)"]
+    C --> D["Downloads plain-crypto-js phantom dependency"]
+    D --> E["Drops RAT binary to /tmp/ and /Library/Caches/"]
+    E --> F["C2 callback to sfrclak.com:8000 (T+1.1s)"]
+    F --> G["Credential harvest: ~/.ssh, ~/.aws, env vars"]
+    G --> H["Self-deletes postinstall script (anti-forensics)"]
+
+    style A fill:#1f6feb,color:white
+    style B fill:#d29922,color:white
+    style C fill:#da3633,color:white
+    style D fill:#da3633,color:white
+    style E fill:#da3633,color:white
+    style F fill:#da3633,color:white
+    style G fill:#da3633,color:white
+    style H fill:#da3633,color:white
 ```
-Developer prompt: "Add axios for HTTP requests"
-         |
-         v
-  +---------------------+
-  |  AI Coding Agent     |
-  |  (Claude Code, etc.) |
-  +----------+-----------+
-             |
-             v
-  npm install axios@latest   <-- This is the kill chain entry point
-             |
-             v
-  postinstall hook fires     <-- Arbitrary code execution, your machine, your creds
-             |
-             v
-  RAT phones home            <-- Game over
-```
+
+> *Sources: [Elastic Security Labs](https://www.elastic.co/security-labs/axios-one-rat-to-rule-them-all) · [Socket.dev](https://socket.dev/blog/axios-npm-package-compromised) · [Snyk](https://snyk.io/blog/axios-npm-package-compromised-supply-chain-attack-delivers-cross-platform/) · [Microsoft](https://www.microsoft.com/en-us/security/blog/2026/04/01/mitigating-the-axios-npm-supply-chain-compromise/)*
 
 There are three places you can intervene:
 
@@ -106,7 +128,7 @@ Each layer is independently useful. Layer 0 + Layer 1 is already a meaningful se
 
 ## Building from Primitives
 
-Each step is a **self-contained folder** in `steps/`. Steps 01-05 each have their own `hook.sh` and Python modules so you can run them directly while learning. Step 06 is the only step that carries Claude Code and Codex hook config files for real agent integration. Files evolve across steps (same names, more functionality) and new files appear as layers are added.
+Each step is a **self-contained folder** in `steps/`. Steps 01-05 each have their own `hook.sh` and Python modules so you can run them directly while learning. The downloadable Claude Code plugin lives in `plugin/`. Files evolve across steps (same names, more functionality) and new files appear as layers are added.
 
 All steps support **npm, yarn, pnpm, bun** (Node.js) and **pip, pip3, uv** (Python).
 
@@ -116,7 +138,6 @@ All steps support **npm, yarn, pnpm, bun** (Node.js) and **pip, pip3, uv** (Pyth
   03 modal-sandbox     ← Primitive B: isolation (Modal containers)
   04 sandbox-analysis  ← Builds on 03: adds sb.watch() behavioral analysis inside the sandbox
   05 pipeline          ← Composes 02 + 04 into one entry point
-  06 packaging         ← Wraps 05 for Claude Code and Codex real-world use
 ```
 ---
 
@@ -223,7 +244,7 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> Dict[str, Any]:
         sb.terminate()
 ```
 
-The hook.sh also includes Layer 1 (reputation gating) before spawning the sandbox. If Modal is not configured, the hook sends a `systemMessage` warning — never a silent allow.
+This step is sandbox-only. It does **not** include reputation gating yet. If Modal is not configured, the hook sends a `systemMessage` warning rather than silently pretending the install was verified.
 
 **What you learn:** How to create Modal sandboxes, copy project files into them, exec commands, and make decisions based on results. This is the building block for Step 4's full behavioral analysis.
 
@@ -261,7 +282,7 @@ def make_decision(signals: list[dict]) -> dict:
     ...
 ```
 
-The decision engine is a heuristic: any critical-severity signal (unexpected network connection, background process) triggers an immediate deny. Two or more high-severity signals (filesystem writes outside workspace, new executables) also deny. A single high signal warns. The output includes a `diff_report` compatible with Step 5's LLM classifier.
+The decision engine is a heuristic: any critical-severity signal (unexpected network connection, background process) triggers an immediate deny. Two or more high-severity signals (filesystem writes outside workspace, new executables) also deny. A single high signal warns.
 
 **What you learn:** The analyze-before-execute pattern (instead of the old detect-after-damage approach), how to build a multi-signal decision engine, and what behavioral indicators distinguish legitimate installs from compromised ones.
 
@@ -303,24 +324,6 @@ def main():
 ```
 
 **What you learn:** How to compose multiple guardrail layers into a single pipeline, fail-safe design (never silently disengage), and how reputation + sandbox cover different time windows (known threats vs zero-days).
-
----
-
-### Step 6: Packaging for Real Agent Use
-
-> `steps/06-packaging-for-real-agent-use/` — Wrap the Step 5 pipeline so it is ready to use in Claude Code and Codex.
-
-Step 5 is the final detection and decision engine. Step 6 is the distribution layer: it points agent hook configs at the packaged launcher in `plugin/bin/dep-guard`, keeps the top-level `plugin/` directory as the real integration surface, and gives the repo a clean final step for people who want to actually install it.
-
-```text
-steps/06-packaging-for-real-agent-use/
-├── hook.sh            -> delegates to plugin/bin/dep-guard
-├── claude-hooks.json  -> Claude Code repo-local hook config
-├── codex-hooks.json   -> Codex repo-local hook config
-└── README.md          -> packaging/install notes
-```
-
-**What you learn:** How to turn a working security pipeline into something a real Claude Code or Codex user can install and run.
 
 ### How the Pipeline Runs End-to-End
 
@@ -404,7 +407,7 @@ The dependency guard pattern isn't specific to Claude Code. The *principle* — 
 | **Devin (Cognition)** | First-class Devbox VM with state machine fixtures | N/A — sandbox is the defense | Full VM isolation | Minimal |
 | **Cursor** | `beforeShellExecution` hooks (since v1.7) | Different format | None — runs on host | Full host access |
 
-**Codex CLI's hook engine was modeled directly on Claude Code's** — the internal source even calls it `ClaudeHooksEngine`. The JSON wire format (`tool_input.command`, `hook_event_name`, `session_id`, `hookSpecificOutput` with `permissionDecision`) is nearly identical. This means **DepGuard's hook scripts work with both agents out of the box** — only the configuration file differs (`settings.json` for Claude Code, `hooks.json` for Codex). In this repo, Step 06 is the integration step that ships those config files.
+**Codex CLI's hook engine was modeled directly on Claude Code's** — the internal source even calls it `ClaudeHooksEngine`. The JSON wire format (`tool_input.command`, `hook_event_name`, `session_id`, `hookSpecificOutput` with `permissionDecision`) is nearly identical. This means **DepGuard's hook scripts work with both agents out of the box**. In this repo, the packaged install surface is the Claude Code plugin, while the step folders remain the directly runnable reference implementation.
 
 Note that Codex has two modes: **Codex Cloud** (sandboxed container, contained blast radius) and **Codex CLI** (runs locally on your machine, same host access as Claude Code). The local CLI is where DepGuard adds value — cloud Codex has containment built in.
 
@@ -464,35 +467,20 @@ cat /tmp/dep-guard/installs.log
 export SOCKET_API_TOKEN="your-token"
 echo '{"tool_input":{"command":"npm install axios"}}' | bash steps/02-reputation-gate/hook.sh
 
+# Step 03: sandbox pass/fail — runs install in Modal with no deep analysis
+echo '{"tool_input":{"command":"npm install axios"},"session_id":"test3","cwd":"'$(pwd)'"}' \
+  | bash steps/03-modal-sandbox/hook.sh
+
 # Step 04: full sandbox analysis — installs in container, analyzes, returns verdict
 echo '{"tool_input":{"command":"npm install axios"},"session_id":"test1","cwd":"'$(pwd)'"}' \
   | bash steps/04-sandbox-analysis/hook.sh
 
-# Step 06: packaged real-use wrapper — runs through plugin/bin/dep-guard
-echo '{"tool_input":{"command":"npm install axios"},"session_id":"test6","cwd":"'$(pwd)'"}' \
-  | bash steps/06-packaging-for-real-agent-use/hook.sh
+# Step 05: composed pipeline — reputation + sandbox together
+echo '{"tool_input":{"command":"npm install axios"},"session_id":"test5","cwd":"'$(pwd)'"}' \
+  | bash steps/05-pipeline/hook.sh
 ```
 
-### Wire into your agent
-
-If you want the final engine directly, use Step 5.
-If you want the install surface a real user would actually adopt, use Step 6.
-
-Copy the hook config for your agent into the right location:
-
-**Claude Code** — copy to `.claude/settings.json`:
-```bash
-cp steps/06-packaging-for-real-agent-use/claude-hooks.json .claude/settings.json
-```
-
-**Codex CLI** — copy to `.codex/hooks.json` and enable hooks:
-```bash
-mkdir -p .codex
-cp steps/06-packaging-for-real-agent-use/codex-hooks.json .codex/hooks.json
-# Also add to ~/.codex/config.toml:
-# [features]
-# codex_hooks = true
-```
+The educational steps stay directly runnable. The packaged install surface is the Claude Code plugin in `plugin/`.
 
 ---
 
@@ -563,23 +551,18 @@ dependency-guard/
 │   │   ├── hook.sh
 │   │   └── snapshot_diff.py
 │   │
-│   ├── 05-pipeline/                    # Final composed security engine
+│   └── 05-pipeline/                    # Final composed security engine
 │       ├── hook.sh
 │       ├── pipeline.py
 │       ├── reputation_gate.py
 │       └── snapshot_diff.py
-│   │
-│   └── 06-packaging-for-real-agent-use/ # Packaging wrapper for Claude Code and Codex
-│       ├── hook.sh
-│       ├── claude-hooks.json
-│       ├── codex-hooks.json
-│       └── README.md
 │
-├── plugin/                             # Real packaging surface used by Step 6
+├── plugin/                             # Self-contained Claude Code plugin
 │   ├── .claude-plugin/
 │   │   └── plugin.json
 │   ├── hooks/
 │   │   └── hooks.json
+│   ├── runtime/                        # Bundled runtime used by the plugin
 │   ├── skills/
 │   │   └── supply-chain-review/
 │   ├── commands/
@@ -617,23 +600,26 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 
 ## Using as a Claude Code Plugin
 
-Everything in the `steps/` directory is educational. Step 6 is the final packaging step, and the top-level `plugin/` directory is the actual Claude Code packaging surface it wraps.
+Everything in the `steps/` directory is educational. The top-level `plugin/` directory is the real downloadable Claude Code install surface.
 
 ### Quick Install
 
 ```bash
-# Load directly during development:
-claude --plugin-dir ./plugin
+# From Claude Code:
+/plugin marketplace add yongquantan/dependency-guard
+/plugin install dependency-guard@dependency-guard
 
-# Or copy the Step 6 hook config into your project:
-cp steps/06-packaging-for-real-agent-use/claude-hooks.json .claude/settings.json
+# For local plugin development:
+claude --plugin-dir ./plugin
 ```
 
 ### Plugin Structure
 
-The plugin launcher ultimately routes into the Step 5 pipeline. See `plugin/hooks/hooks.json` for the hook configuration, `plugin/bin/dep-guard` for the packaged launcher, and `plugin/.claude-plugin/plugin.json` for the manifest.
+The plugin is self-contained. See `plugin/hooks/hooks.json` for the hook configuration, `plugin/bin/dep-guard` for the launcher, `plugin/runtime/` for the bundled runtime, and `plugin/.claude-plugin/plugin.json` for the manifest.
 
 The `supply-chain-review` skill is model-invoked — Claude automatically uses it when you ask about dependency security. The `/dep-audit` command triggers an on-demand security review.
+
+For Codex, the same engine still applies, but the primary packaged install surface in this repo is the Claude Code plugin.
 
 ---
 
