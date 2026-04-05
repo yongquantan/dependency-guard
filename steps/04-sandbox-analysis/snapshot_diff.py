@@ -323,6 +323,46 @@ def make_decision(signals: list) -> dict:
     return {"action": "allow", "reason": "No suspicious behavior detected in sandbox."}
 
 
+def _build_summary(decision: str, signals: list, watch_event_count: int,
+                    exit_code, elapsed: float, command: str) -> str:
+    """
+    Build a structured human-readable summary of the sandbox analysis.
+    This is what the agent and user see — the sandbox is ephemeral,
+    so this summary is the only record of what was checked.
+    """
+    lines = []
+    lines.append("DepGuard Sandbox Analysis")
+    lines.append("  Command: {}".format(command))
+    lines.append("  Elapsed: {:.1f}s".format(elapsed))
+    lines.append("  Install exit code: {}".format(exit_code if exit_code is not None else "timed out"))
+    lines.append("  File events monitored: {}".format(watch_event_count))
+    lines.append("  Signals: {}".format(len(signals)))
+    lines.append("  Decision: {}".format(decision.upper()))
+
+    if not signals:
+        lines.append("")
+        lines.append("Checks passed:")
+        lines.append("  - No files written outside workspace")
+        lines.append("  - No unexpected network connections")
+        lines.append("  - No background processes after install")
+        lines.append("  - No suspicious postinstall scripts")
+        lines.append("  - No transient files (create-then-delete anti-forensics)")
+    else:
+        lines.append("")
+        lines.append("Signals detected:")
+        for sig in signals:
+            label = sig["type"].replace("_", " ").title()
+            lines.append("  - [{}] {}".format(sig["severity"].upper(), label))
+            detail = sig.get("detail", "")
+            if detail:
+                # Truncate long details
+                if len(detail) > 150:
+                    detail = detail[:150] + "..."
+                lines.append("    {}".format(detail))
+
+    return "\n".join(lines)
+
+
 def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
     """
     Spawn a Modal sandbox, run the install with real-time file watching,
@@ -473,39 +513,22 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         decision = make_decision(signals)
         progress.result(decision["action"])
 
-        # Build diff_report compatible with llm_classify.py
-        diff_report = {
-            "new_files": [],
-            "modified_files": [],
-            "deleted_files": [],
-            "suspicious_sensitive_changes": [],
-        }
-        for sig in signals:
-            if sig["type"] in ("filesystem_write_outside_workspace", "transient_file_created_and_deleted"):
-                for f in sig.get("files", []):
-                    diff_report["suspicious_sensitive_changes"].append({
-                        "type": sig["type"], "path": f, "severity": sig["severity"],
-                    })
-            elif sig["type"] == "suspicious_postinstall_script":
-                diff_report["suspicious_sensitive_changes"].append({
-                    "type": "suspicious_script",
-                    "path": sig["detail"].split(":")[0],
-                    "severity": sig["severity"],
-                    "content_preview": sig.get("content_preview", ""),
-                })
-            elif sig["type"] in ("unexpected_network_connection", "background_process_after_install", "install_timeout"):
-                diff_report["suspicious_sensitive_changes"].append({
-                    "type": sig["type"], "path": sig["detail"], "severity": "critical",
-                })
-
         elapsed = time.monotonic() - progress._start
+        summary = _build_summary(
+            decision=decision["action"],
+            signals=signals,
+            watch_event_count=len(watch_events),
+            exit_code=exit_code,
+            elapsed=elapsed,
+            command=command,
+        )
+
         return {
             "decision": decision["action"],
             "reason": decision["reason"],
+            "summary": summary,
             "signals": signals,
-            "diff_report": diff_report,
             "install_exit_code": exit_code if exit_code is not None else -1,
-            "install_stdout_tail": "",
             "elapsed_seconds": round(elapsed, 1),
         }
 
@@ -516,7 +539,8 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         return {
             "decision": "allow",
             "reason": "Sandbox failed ({}). Install allowed with warning.".format(e),
-            "signals": [], "diff_report": {},
+            "summary": "DepGuard sandbox error: {}. Install allowed without verification.".format(e),
+            "signals": [],
             "install_exit_code": -1, "elapsed_seconds": round(elapsed, 1),
             "error": str(e),
         }

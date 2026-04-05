@@ -40,32 +40,36 @@ fi
 
 DECISION=$(echo "$RESULT" | jq -r '.decision // "allow"')
 REASON=$(echo "$RESULT" | jq -r '.reason // ""')
+SUMMARY=$(echo "$RESULT" | jq -r '.summary // ""')
 MODAL_NOT_CONFIGURED=$(echo "$RESULT" | jq -r '.modal_not_configured // false')
 
 echo "$RESULT" >> "$LOG_DIR/sandbox-results.log"
 
-# If Modal isn't configured, don't hard-deny — inform the agent/user and let them decide
+# If Modal isn't configured, inform the agent/user and let them decide
 if [ "$MODAL_NOT_CONFIGURED" = "true" ]; then
-    jq -n --arg msg "⚠️ DepGuard: Modal sandbox is not configured. This install has NOT been verified for supply chain safety. To enable: uv sync && modal setup. Ask the user if they want to proceed without sandbox protection." \
+    jq -n --arg msg "DepGuard: Modal sandbox is not configured. This install has NOT been verified for supply chain safety. To enable: uv sync && modal setup. Ask the user if they want to proceed without sandbox protection." \
         '{"systemMessage": $msg}'
     exit 0
 fi
 
+# Always return the summary to the agent — the sandbox is ephemeral,
+# so this is the only record of what was analyzed.
 case "$DECISION" in
     deny)
-        jq -n --arg reason "$REASON" '{
+        jq -n --arg reason "$REASON" --arg summary "$SUMMARY" '{
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
-                "permissionDecisionReason": $reason
+                "permissionDecisionReason": ($reason + "\n\n" + $summary)
             }
         }'
         ;;
     warn)
-        jq -n --arg msg "$REASON" '{"systemMessage": $msg}'
+        jq -n --arg summary "$SUMMARY" '{"systemMessage": $summary}'
         ;;
     *)
-        # Allow — no output needed
+        # ALLOW — still return the summary so the agent knows what was checked
+        jq -n --arg summary "$SUMMARY" '{"systemMessage": $summary}'
         ;;
 esac
 

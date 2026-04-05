@@ -156,18 +156,24 @@ def main():
                 reason += "\n\nNo known safe version found. Do not install this package."
             break
 
+    summary = sandbox_result.get("summary", "")
+
     progress.result(decision)
     if decision == "deny":
         output = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
+                "permissionDecisionReason": reason + ("\n\n" + summary if summary else ""),
             }
         }
         json.dump(output, sys.stdout)
     elif decision == "warn":
-        json.dump({"systemMessage": reason}, sys.stdout)
+        json.dump({"systemMessage": summary or reason}, sys.stdout)
+    else:
+        # ALLOW — still return the summary so the agent knows what was checked
+        if summary:
+            json.dump({"systemMessage": summary}, sys.stdout)
 
     # --- Audit log ---
     _write_audit(session_id, command, packages, decision, sandbox_result, progress._start)

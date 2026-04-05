@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# dep-guard CLI — wrapper for the composed pipeline.
-# Added to PATH by the plugin so hooks can call it directly.
+# dep-guard CLI — packaged launcher for the composed pipeline.
+# Used by the Claude Code plugin and Step 6 packaging wrapper.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
