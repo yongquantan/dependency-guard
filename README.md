@@ -106,7 +106,7 @@ Each layer is independently useful. Layer 0 + Layer 1 is already a meaningful se
 
 ## Building from Primitives
 
-Each step is a **self-contained folder** in `steps/`. Every folder has its own `hook.sh`, Python modules, `claude-hooks.json`, and `codex-hooks.json` — you can wire up any step independently. Files evolve across steps (same names, more functionality) and new files appear as layers are added.
+Each step is a **self-contained folder** in `steps/`. Steps 01-05 each have their own `hook.sh` and Python modules so you can run them directly while learning. Step 06 is the only step that carries Claude Code and Codex hook config files for real agent integration. Files evolve across steps (same names, more functionality) and new files appear as layers are added.
 
 All steps support **npm, yarn, pnpm, bun** (Node.js) and **pip, pip3, uv** (Python).
 
@@ -404,7 +404,7 @@ The dependency guard pattern isn't specific to Claude Code. The *principle* — 
 | **Devin (Cognition)** | First-class Devbox VM with state machine fixtures | N/A — sandbox is the defense | Full VM isolation | Minimal |
 | **Cursor** | `beforeShellExecution` hooks (since v1.7) | Different format | None — runs on host | Full host access |
 
-**Codex CLI's hook engine was modeled directly on Claude Code's** — the internal source even calls it `ClaudeHooksEngine`. The JSON wire format (`tool_input.command`, `hook_event_name`, `session_id`, `hookSpecificOutput` with `permissionDecision`) is nearly identical. This means **DepGuard's hook scripts work with both agents out of the box** — only the configuration file differs (`settings.json` for Claude Code, `hooks.json` for Codex). Each step in this repo ships both config files.
+**Codex CLI's hook engine was modeled directly on Claude Code's** — the internal source even calls it `ClaudeHooksEngine`. The JSON wire format (`tool_input.command`, `hook_event_name`, `session_id`, `hookSpecificOutput` with `permissionDecision`) is nearly identical. This means **DepGuard's hook scripts work with both agents out of the box** — only the configuration file differs (`settings.json` for Claude Code, `hooks.json` for Codex). In this repo, Step 06 is the integration step that ships those config files.
 
 Note that Codex has two modes: **Codex Cloud** (sandboxed container, contained blast radius) and **Codex CLI** (runs locally on your machine, same host access as Claude Code). The local CLI is where DepGuard adds value — cloud Codex has containment built in.
 

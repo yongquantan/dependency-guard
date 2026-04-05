@@ -46,6 +46,7 @@ WATCHED_DIRS = ["/tmp", "/var/tmp", "/root", "/etc", "/opt", "/dev/shm"]
 BENIGN_PATH_PATTERNS = [
     "/.npm",                    # npm cache, logs, metadata
     "/node-compile-cache",      # Node.js v22+ compile cache in /tmp
+    "/vscode-ripgrep-cache",    # VS Code extensions cache ripgrep binary
     "/.cache/pip",              # pip cache
     "/.cache/uv",               # uv cache
     "/var/cache/",              # apt/system cache
@@ -425,28 +426,66 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
             watcher.start()
         progress.done("Watchers active on {} dirs".format(len(WATCHED_DIRS)))
 
-        # Run the install with a 60s hard timeout
-        # We DON'T read stdout — background processes inherit the pipe and block it.
-        # Instead: fire the install, poll for completion, kill if it exceeds 60s.
-        INSTALL_HARD_TIMEOUT = 60
+        # Run the install with adaptive timeout:
+        #   - Poll every 5s for completion
+        #   - Check streaming watch events for suspicious activity
+        #   - If suspicious event found → kill immediately
+        #   - If only benign events → keep waiting (up to MAX_TIMEOUT)
+        #   - If no events and no completion after INITIAL_TIMEOUT → stop
+        INITIAL_TIMEOUT = 60    # base timeout
+        MAX_TIMEOUT = 180       # max for large-but-clean packages
+        CHECK_INTERVAL = 5      # seconds between checks
+
+        proc = sb.exec("bash", "-c",
+            "cd /workspace && {} >/dev/null 2>&1; echo $? > /tmp/.depguard_exit".format(command),
+            timeout=MAX_TIMEOUT + 10)
+
+        install_start = time.monotonic()
+        exit_code = None
+        killed_early = False
+
         with progress.status("Running: {}".format(command)):
-            proc = sb.exec("bash", "-c",
-                "cd /workspace && {} >/dev/null 2>&1; echo $? > /tmp/.depguard_exit".format(command),
-                timeout=INSTALL_HARD_TIMEOUT + 10)
-            # Poll for the exit code file — npm writes it when it finishes
-            install_start = time.monotonic()
-            exit_code = None
-            while time.monotonic() - install_start < INSTALL_HARD_TIMEOUT:
+            while True:
+                elapsed_install = time.monotonic() - install_start
+
+                # Check if npm finished
                 result_str = _exec(sb, "bash", "-c",
                     "cat /tmp/.depguard_exit 2>/dev/null || true", timeout=5)
                 if result_str.strip().isdigit():
                     exit_code = int(result_str.strip())
                     break
-                time.sleep(2)
 
-        timed_out = exit_code is None
-        if timed_out:
-            progress.error("Install exceeded {}s time limit".format(INSTALL_HARD_TIMEOUT))
+                # Check streaming events for suspicious activity
+                current_events = list(watcher.events)
+                suspicious_now = [
+                    (p, t) for p, t in current_events
+                    if not _is_benign(p) and t in ("Create", "Modify")
+                ]
+
+                if suspicious_now and elapsed_install > 10:
+                    # Suspicious activity detected — kill the install
+                    progress.warn("Suspicious activity detected at {:.0f}s — killing install".format(elapsed_install))
+                    killed_early = True
+                    break
+
+                # Adaptive timeout: extend if only benign events
+                if elapsed_install >= INITIAL_TIMEOUT:
+                    if not current_events or all(_is_benign(p) for p, _ in current_events):
+                        # Only benign events — this is probably a large package, keep waiting
+                        if elapsed_install >= MAX_TIMEOUT:
+                            break  # hit the hard max
+                        progress.info("Large package — extending timeout ({:.0f}s/{:.0f}s)".format(
+                            elapsed_install, MAX_TIMEOUT))
+                    else:
+                        break  # non-benign events + timeout = stop
+
+                time.sleep(CHECK_INTERVAL)
+
+        timed_out = exit_code is None and not killed_early
+        if killed_early:
+            progress.error("Install killed — suspicious activity detected")
+        elif timed_out:
+            progress.error("Install exceeded {:.0f}s time limit".format(MAX_TIMEOUT))
         else:
             progress.done("Install finished (exit code {})".format(exit_code))
 
@@ -492,21 +531,29 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
                 "process_list": orphan_details[:500] if orphans else "",
             })
 
+        # Killed early = suspicious activity during install
+        if killed_early:
+            signals.append({
+                "type": "suspicious_activity_during_install",
+                "severity": "critical",
+                "detail": "Install killed early — suspicious file activity detected before completion",
+            })
+
         # Timeout handling:
-        # - Timeout + suspicious orphans = critical (possible malicious activity)
-        # - Timeout alone = high (large package, slow install — warn but don't hard-deny)
+        # - Timeout + suspicious orphans = critical
+        # - Timeout alone = high (large package, slow install)
         if timed_out:
             if orphans:
                 signals.append({
                     "type": "install_timeout",
                     "severity": "critical",
-                    "detail": "Install did not complete within {}s AND suspicious processes found".format(INSTALL_HARD_TIMEOUT),
+                    "detail": "Install did not complete within {}s AND suspicious processes found".format(MAX_TIMEOUT),
                 })
             else:
                 signals.append({
                     "type": "install_timeout",
                     "severity": "high",
-                    "detail": "Install did not complete within {}s (may be a large package)".format(INSTALL_HARD_TIMEOUT),
+                    "detail": "Install did not complete within {}s (may be a large package)".format(MAX_TIMEOUT),
                 })
 
         progress.done("Analysis complete: {} signal(s)".format(len(signals)))
