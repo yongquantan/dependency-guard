@@ -1,8 +1,8 @@
-# Dependency Guard: Building a Supply Chain Security Harness for AI Coding Agents
+# Dependency Guard: A Hook-Based Dependency Security Plugin for AI Coding Agents
 
-> From raw bash hooks to Modal sandboxes — an educational walkthrough of harness engineering for supply chain defense.
+> From raw bash hooks to Modal sandboxes — an educational walkthrough of building a dependency security plugin for AI coding agents.
 
-**TL;DR:** AI coding agents run `npm install` and `pip install` on your machine with your credentials. This repo teaches you how to build a dependency security harness from first principles — intercepting installs, checking reputation via Socket.dev (with malware detection and safe version suggestions), and running them inside ephemeral Modal sandboxes for behavioral analysis — all as a PreToolUse hook that runs *before* anything touches your host.
+**TL;DR:** AI coding agents run `npm install` and `pip install` on your machine with your credentials. This repo shows how to build a hook-based dependency security plugin from first principles: intercept installs, check reputation via Socket.dev, run them inside ephemeral Modal sandboxes, and block suspicious behavior before anything touches your host.
 
 ---
 
@@ -10,7 +10,7 @@
 
 1. [Why This Exists](#why-this-exists)
 2. [The Threat Model](#the-threat-model)
-3. [What Is a Harness, Anyway?](#what-is-a-harness-anyway)
+3. [What DepGuard Is](#what-depguard-is)
 4. [The Three Layers of Defense](#the-three-layers-of-defense)
 5. [Building from Primitives](#building-from-primitives)
    - [Step 1: The Bare Hook](#step-1-the-bare-hook)
@@ -77,24 +77,16 @@ Most existing tools cover layer 1 (reputation). **This repo builds layer 2** —
 
 ---
 
-## What Is a Harness, Anyway?
+## What DepGuard Is
 
-If you've arrived here from the harness engineering discourse, here's the short version:
+DepGuard is a **hook-based dependency security plugin** for AI coding agents.
 
-```
-Agent = Model + Harness
-```
+It plugs into existing agent runtimes like Claude Code and Codex, intercepts package install commands, and adds two protections before anything runs on your host:
 
-The **harness** is everything around the model that isn't the model itself — tool execution, memory, context management, state persistence, error recovery, and guardrails. The model provides reasoning; the harness provides the infrastructure that makes that reasoning useful and safe.
+- **Reputation gating** via Socket.dev
+- **Behavioral sandbox analysis** via Modal
 
-A harness has two types of controls:
-
-- **Guides (feedforward)** — steer the agent *before* it acts. "Don't install packages with a Socket score below 60."
-- **Sensors (feedback)** — observe *after* the agent acts and enable self-correction. "The filesystem changed in ways consistent with a RAT. Roll back."
-
-This repo uses **PreToolUse only** — every step is a guide. But the Modal sandbox acts as both guide *and* sensor in a single step: it runs the install in isolation (observing what happens, like a sensor), then makes a decision *before* the host install proceeds (blocking bad outcomes, like a guide). No PostToolUse hook is needed because the sandbox runs the install before the host, not after.
-
-For the full conceptual background, see Birgitta Böckeler's [Harness Engineering for Coding Agent Users](https://martinfowler.com/articles/harness-engineering.html) and Anthropic's [Effective Harnesses for Long-Running Agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents).
+It is best thought of as a **plugin**, **hook pack**, or **guardrail layer** rather than a full agent runtime.
 
 ---
 
@@ -327,7 +319,7 @@ def main():
     # 5. Write forensic audit log
 ```
 
-**What you learn:** How to compose multiple harness layers into a single pipeline, fail-safe design (never silently disengage), and how reputation + sandbox cover different time windows (known threats vs zero-days).
+**What you learn:** How to compose multiple guardrail layers into a single pipeline, fail-safe design (never silently disengage), and how reputation + sandbox cover different time windows (known threats vs zero-days).
 
 ### How the Pipeline Runs End-to-End
 
@@ -404,8 +396,8 @@ Every deny — whether from reputation or sandbox — tells the user what to ins
 
 The dependency guard pattern isn't specific to Claude Code. The *principle* — intercept installs, check reputation, sandbox, classify — applies to any AI coding agent. The *implementation* is more portable than you'd expect.
 
-| Agent | Harness Extension Point | Hook Wire Format | Sandbox Model | Blast Radius |
-|-------|------------------------|------------------|---------------|-------------|
+| Agent | Hook Extension Point | Hook Wire Format | Sandbox Model | Blast Radius |
+|-------|----------------------|------------------|---------------|-------------|
 | **Claude Code** | `PreToolUse` hooks in `settings.json` | JSON on stdin, exit 2 to deny | None by default — runs on host | Full host access |
 | **OpenAI Codex CLI** | `PreToolUse` in `hooks.json` | Same JSON format (shared lineage) | Cloud: sandboxed. Local CLI: host | Varies by mode |
 | **Devin (Cognition)** | First-class Devbox VM with state machine fixtures | N/A — sandbox is the defense | Full VM isolation | Minimal |
@@ -417,7 +409,7 @@ Note that Codex has two modes: **Codex Cloud** (sandboxed container, contained b
 
 **Devin** solves this at the infrastructure layer. Its Devbox VM is an isolated environment where a compromised package can't reach host credentials. The blast radius is contained by design.
 
-The core tension: **sandbox vs. harness**. Sandboxes are safer by default but less flexible. Harnesses are more dangerous by default but infinitely extensible. In practice, you want both: a sandbox for containment *and* a harness for detection. That's exactly what DepGuard does — it uses Modal sandboxes *within* the harness hook.
+The core tension is **sandbox vs. local agent runtime**. Sandboxes are safer by default but less flexible. Local agent runtimes are more powerful but expose your machine. In practice, you want both: a sandbox for containment and a hook-based guardrail for detection and policy. That's exactly what DepGuard does — it adds Modal sandboxes and reputation checks to existing agent hooks.
 
 ---
 
@@ -640,7 +632,6 @@ This repo stands on the shoulders of people who caught real attacks and shared t
 - **SentinelOne** — Their behavioral AI caught the litellm RAT when Claude Code installed it on a developer's machine, demonstrating exactly why host-level agents need supply chain defenses.
 - **attach-guard** — A Claude Code plugin by Hammad Tariq that gates installs on Socket.dev scores. Covers Layer 1 well. This repo adds Layer 2 (sandbox). The two are complementary.
 - **Latio (secure-supply-chain-skills)** — A Claude Code skill for auditing and hardening supply chain configurations. Different focus (repo-level hardening vs. real-time install interception).
-- **Birgitta Böckeler (Thoughtworks)** — The guides/sensors framework from her [harness engineering](https://martinfowler.com/articles/harness-engineering.html) piece directly informed how this repo is structured.
 
 ### The Devin Angle
 
@@ -649,7 +640,7 @@ Cognition's Devin takes a fundamentally different approach: rather than detectin
 This doesn't make one approach better. They're complementary:
 - Devin's sandbox prevents damage even from zero-day attacks
 - This repo's hooks detect attacks (useful for incident response and forensics)
-- DepGuard bridges the gap: it uses sandboxes *within* the harness for both containment and detection
+- DepGuard bridges the gap: it adds sandboxes and policy checks to local agent workflows for both containment and detection
 
 ---
 
@@ -674,7 +665,7 @@ Ideas for contribution:
 - **Port to other agents** — Cursor `beforeShellExecution` hook implementation
 - **Better package parsing** — The regex-based parser handles common cases but could be more robust for edge cases
 - **Network analysis** — DNS monitoring inside the sandbox for more granular exfiltration detection
-- **Evaluation harness** — Test against known-malicious package diffs to measure detection rate and false positive rate
+- **Evaluation suite** — Test against known-malicious package diffs to measure detection rate and false positive rate
 - **Persistent forensics** — Store sandbox results in Modal volumes for cross-session analysis
 
 ---

@@ -1,14 +1,14 @@
 [project]
 name = "dependency-guard"
 version = "0.1.0"
-description = "Supply chain security harness for AI coding agents"
+description = "Hook-based dependency security plugin for AI coding agents"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
 authors = [
     { name = "Yong Quan", email = "yongquan26@gmail.com" },
 ]
-keywords = ["security", "supply-chain", "dependencies", "harness", "claude-code", "codex"]
+keywords = ["security", "supply-chain", "dependencies", "plugin", "hooks", "guardrails", "claude-code", "codex"]
 
 dependencies = [
     "modal>=0.73",

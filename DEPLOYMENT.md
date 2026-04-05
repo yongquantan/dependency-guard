@@ -1,6 +1,6 @@
 # Deployment Guide: From Educational Prototype to Production
 
-This repo teaches supply chain security harness engineering through progressive steps. This document covers how you'd deploy DepGuard in a real team or CI/CD environment — the caching, sharing, and async strategies that make the 30-90 second sandbox tax tolerable.
+This repo teaches supply chain security for AI coding agents through progressive steps. This document covers how you'd deploy DepGuard in a real team or CI/CD environment — the caching, sharing, and async strategies that make the 30-90 second sandbox tax tolerable.
 
 ---
 

@@ -44,12 +44,13 @@ WATCHED_DIRS = ["/tmp", "/var/tmp", "/root", "/etc", "/opt", "/dev/shm"]
 
 # Known-benign paths that package managers write to during normal operation
 BENIGN_PATH_PATTERNS = [
-    "/.npm",                    # npm cache, logs, metadata (covers /.npm/_cacache, /.npm/_logs, etc.)
+    "/.npm",                    # npm cache, logs, metadata
     "/node-compile-cache",      # Node.js v22+ compile cache in /tmp
     "/.cache/pip",              # pip cache
     "/.cache/uv",               # uv cache
     "/var/cache/",              # apt/system cache
     "/.config/configstore",     # npm config store
+    "/.depguard_exit",          # our own exit code marker
 ]
 
 # npm registries we expect to see in network traffic
@@ -411,10 +412,16 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
 
         # Check for orphaned background processes
         post_procs = _take_proc_baseline(sb)
-        # Exclude known sandbox infrastructure processes
+        # Exclude: sandbox infra + the package manager itself (may still be running on timeout)
         infra_procs = {"ps", "bash", "sort", "sleep", "dumb-init", "modal-daemon",
-                        "cat", "sh", "tail", "head", "find", "ss", "grep"}
-        orphans = post_procs - pre_procs - infra_procs
+                        "cat", "sh", "tail", "head", "find", "ss", "grep",
+                        "npm", "node", "pip", "pip3", "python", "python3", "uv", "yarn", "pnpm", "bun"}
+        # Also exclude truncated npm process names like "npm install cli"
+        orphans = set()
+        for proc in (post_procs - pre_procs - infra_procs):
+            if proc.startswith("npm ") or proc.startswith("pip ") or proc.startswith("node "):
+                continue  # package manager still running — not a malicious orphan
+            orphans.add(proc)
         if orphans:
             # Get details before killing
             orphan_details = _exec(sb, "bash", "-c",
@@ -436,7 +443,7 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         with progress.status("Analyzing: file events, network, processes..."):
             signals = analyze_sandbox(sb, watch_events, set(), ecosystem)
 
-        # Add orphan signal
+        # Add orphan signal (only non-installer processes — npm/pip still running is not suspicious)
         if orphans:
             signals.append({
                 "type": "background_process_after_install",
@@ -445,13 +452,22 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
                 "process_list": orphan_details[:500] if orphans else "",
             })
 
-        # Add timeout signal
+        # Timeout handling:
+        # - Timeout + suspicious orphans = critical (possible malicious activity)
+        # - Timeout alone = high (large package, slow install — warn but don't hard-deny)
         if timed_out:
-            signals.append({
-                "type": "install_timeout",
-                "severity": "critical",
-                "detail": "Install did not complete within {}s".format(INSTALL_HARD_TIMEOUT),
-            })
+            if orphans:
+                signals.append({
+                    "type": "install_timeout",
+                    "severity": "critical",
+                    "detail": "Install did not complete within {}s AND suspicious processes found".format(INSTALL_HARD_TIMEOUT),
+                })
+            else:
+                signals.append({
+                    "type": "install_timeout",
+                    "severity": "high",
+                    "detail": "Install did not complete within {}s (may be a large package)".format(INSTALL_HARD_TIMEOUT),
+                })
 
         progress.done("Analysis complete: {} signal(s)".format(len(signals)))
         decision = make_decision(signals)
