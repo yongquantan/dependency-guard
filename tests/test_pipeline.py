@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 # Add the pipeline step to the path so we can import its modules
-sys.path.insert(0, str(Path(__file__).parent.parent / "steps" / "06-pipeline"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "steps" / "05-pipeline"))
 
 from reputation_gate import parse_install_command, _parse_npm_token, _parse_pypi_token
 

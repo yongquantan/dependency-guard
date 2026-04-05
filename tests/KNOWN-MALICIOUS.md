@@ -76,18 +76,18 @@ echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios
   | bash steps/04-sandbox-analysis/hook.sh
 ```
 
-### Step 06: Full pipeline (requires Modal, optionally ANTHROPIC_API_KEY)
+### Step 05: Full pipeline (requires Modal)
 
-Step 06 composes ALL layers. For axios@1.14.1, the reputation check (step 02's logic) blocks it before the sandbox even starts.
+Step 05 composes ALL layers. For axios@1.14.1, the reputation check blocks it before the sandbox even starts — and suggests a safe version.
 
 ```bash
-# Blocked by reputation gate (score 39) — sandbox never runs
+# Blocked by reputation gate (score 39, malware flag) — suggests safe version
 echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.14.1"},"session_id":"test-pipeline","cwd":"'$(pwd)'"}' \
-  | bash steps/06-pipeline/hook.sh
+  | bash steps/05-pipeline/hook.sh
 
 # Passes reputation, passes sandbox — ALLOW
 echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios@1.7.9"},"session_id":"test-pipeline-safe","cwd":"'$(pwd)'"}' \
-  | bash steps/06-pipeline/hook.sh
+  | bash steps/05-pipeline/hook.sh
 ```
 
 ---
@@ -97,23 +97,23 @@ echo '{"hook_event_name":"PreToolUse","tool_input":{"command":"npm install axios
 As of April 2026, **axios@1.14.1 and @0.30.4 have been yanked from npm.** The registry returns `E404 - No match found`. Similarly, `plain-crypto-js` has been replaced with a security placeholder package (`0.0.1-security.0`, zero deps, "security holding package").
 
 This means:
-- **The sandbox (steps 03-05) cannot catch these packages.** When you run `npm install axios@1.14.1` in the sandbox, npm silently falls back to the latest safe version. The sandbox sees a clean install, reports 0 signals, and allows it.
-- **Reputation (step 02) still catches them.** Socket.dev remembers the compromise — `axios@1.14.1` scores 39/100 with 2 critical supply chain issues, even though the version is no longer installable.
+- **The sandbox (steps 03-04) cannot catch these packages.** When you run `npm install axios@1.14.1` in the sandbox, npm silently falls back to the latest safe version. The sandbox sees a clean install, reports 0 signals, and allows it.
+- **Reputation (step 02) still catches them.** Socket.dev remembers the compromise — `axios@1.14.1` scores 39/100, flagged as malware with 2 critical issues. It also suggests the latest safe version.
 
 This demonstrates why the layers are complementary:
 
 | Time window | What catches it | Which step |
 |-------------|----------------|------------|
-| **Package is live and malicious** (0-3 hours for axios) | Sandbox detects behavioral signals (network, filesystem, processes) | Steps 03-05 (sandbox only, no reputation) |
+| **Package is live and malicious** (0-3 hours for axios) | Sandbox detects behavioral signals (network, filesystem, processes) | Steps 03-04 (sandbox only, no reputation) |
 | **Package is yanked but score persists** (3 hours onward) | Reputation check via Socket.dev historical data | Step 02 (reputation only, no sandbox) |
-| **Package is unknown to Socket.dev** (zero-day, new typosquat) | Sandbox is the only defense | Steps 03-05 |
-| **All layers composed** | Reputation short-circuits known-bad; sandbox catches the rest | Step 06 (pipeline) |
+| **Package is unknown to Socket.dev** (zero-day, new typosquat) | Sandbox is the only defense | Steps 03-04 |
+| **All layers composed** | Reputation short-circuits known-bad + suggests safe version; sandbox catches the rest | Step 05 (pipeline) |
 
 The sandbox's value is catching threats **during the window before anyone flags them** — the hours between a compromised version being published and it being reported/yanked. Reputation databases have a lag; the sandbox doesn't.
 
 ## Other Notes
 
-- Each step teaches one layer independently. Only step 06 combines reputation + sandbox + LLM.
+- Each step teaches one layer independently. Only step 05 combines reputation + sandbox.
 - Socket.dev scores may change over time as more data is collected. The scores listed here are from April 2026.
 - For PyPI packages, Socket.dev coverage may be less comprehensive than npm. The sandbox becomes more important for Python packages.
 - To test sandbox detection of truly malicious behavior, you'd need a package that is still live on the registry with a malicious postinstall. See `tests/fixtures/axios-attack-signals.json` for simulated signals from the axios attack pattern.

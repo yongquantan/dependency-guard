@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash steps/05-llm-classify/hook.sh",
+            "command": "bash steps/05-pipeline/hook.sh",
             "timeout": 300
           }
         ]

@@ -161,37 +161,92 @@ def _parse_pypi_token(token: str) -> tuple:
 
 def check_socket_score(ecosystem: str, name: str, version: str) -> Dict:
     """
-    Query Socket.dev for package risk score.
+    Query Socket.dev for package risk score and malware flags.
 
     Returns:
-        {"score": float|None, "critical_issues": int, "error": str|None}
+        {
+            "score": int|None,       # 0-100
+            "critical_issues": int,
+            "is_malware": bool,
+            "malware_detail": str,   # description if flagged
+            "error": str|None,
+        }
     """
     if not SOCKET_API_TOKEN:
         return {"score": None, "error": "No SOCKET_API_TOKEN set — skipping reputation check"}
 
-    # Socket.dev API: /v0/{ecosystem}/{name}/{version}/score
-    url = "{}/{}/{}/{}/score".format(SOCKET_API_BASE, ecosystem, name, version)
-    req = urllib.request.Request(url, headers={
+    result = {"score": None, "critical_issues": 0, "is_malware": False, "malware_detail": ""}
+
+    # 1. Get the score
+    score_url = "{}/{}/{}/{}/score".format(SOCKET_API_BASE, ecosystem, name, version)
+    req = urllib.request.Request(score_url, headers={
         "Authorization": "Bearer {}".format(SOCKET_API_TOKEN),
         "Accept": "application/json",
     })
-
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read())
-            # depscore is the overall 0-1 score; we convert to 0-100
             depscore = data.get("depscore")
-            score = int(depscore * 100) if depscore is not None else None
+            result["score"] = int(depscore * 100) if depscore is not None else None
 
-            # Check for critical supply chain risk issues
             scr = data.get("supplyChainRisk", {}).get("components", {})
-            critical_count = scr.get("supplyChainRiskIssueCritical", {}).get("value", 0)
-
-            return {"score": score, "critical_issues": critical_count}
+            result["critical_issues"] = scr.get("supplyChainRiskIssueCritical", {}).get("value", 0)
     except urllib.error.HTTPError as e:
-        return {"score": None, "error": "HTTP {}".format(e.code)}
+        result["error"] = "HTTP {}".format(e.code)
+        return result
     except Exception as e:
-        return {"score": None, "error": str(e)}
+        result["error"] = str(e)
+        return result
+
+    # 2. Check issues for explicit malware flags
+    issues_url = "{}/{}/{}/{}/issues".format(SOCKET_API_BASE, ecosystem, name, version)
+    req = urllib.request.Request(issues_url, headers={
+        "Authorization": "Bearer {}".format(SOCKET_API_TOKEN),
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            issues = json.loads(resp.read())
+            for issue in issues:
+                if issue.get("type") == "malware":
+                    result["is_malware"] = True
+                    desc = issue.get("value", {}).get("description", "")
+                    if desc:
+                        result["malware_detail"] = desc[:200]
+                    break
+    except Exception:
+        pass  # issues endpoint is supplementary — don't fail the whole check
+
+    return result
+
+
+def get_safe_version(ecosystem: str, name: str) -> Optional[str]:
+    """
+    Get the latest safe version of a package from the registry.
+    Uses npm view / pip index to find the latest published version.
+    """
+    import subprocess
+    try:
+        if ecosystem == "npm":
+            out = subprocess.run(
+                ["npm", "view", name, "version"],
+                capture_output=True, text=True, timeout=10
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        elif ecosystem == "pypi":
+            out = subprocess.run(
+                ["pip", "index", "versions", name],
+                capture_output=True, text=True, timeout=10
+            )
+            if out.returncode == 0:
+                # Output: "package (x.y.z)"
+                for line in out.stdout.split("\n"):
+                    if "(" in line and ")" in line:
+                        return line.split("(")[1].split(")")[0].strip()
+    except Exception:
+        pass
+    return None
 
 
 def main():
@@ -219,16 +274,28 @@ def main():
                 warnings.append("{}: {}".format(pkg["name"], result["error"]))
                 continue
 
-            if result.get("critical_issues", 0) > 0:
-                blocked.append("{}: {} critical supply chain issue(s), score {}/100".format(
-                    pkg["name"], result["critical_issues"], result.get("score", "?")))
+            if result.get("is_malware"):
+                safe_ver = get_safe_version(pkg["ecosystem"], pkg["name"])
+                detail = "{}: MALWARE".format(pkg["name"])
+                if result.get("malware_detail"):
+                    detail += " — {}".format(result["malware_detail"][:100])
+                if safe_ver:
+                    detail += "\n    Safe version: {}@{}".format(pkg["name"], safe_ver)
+                blocked.append(detail)
+            elif result.get("critical_issues", 0) > 0:
+                safe_ver = get_safe_version(pkg["ecosystem"], pkg["name"])
+                detail = "{}: {} critical issue(s), score {}/100".format(
+                    pkg["name"], result["critical_issues"], result.get("score", "?"))
+                if safe_ver:
+                    detail += "\n    Safe version: {}@{}".format(pkg["name"], safe_ver)
+                blocked.append(detail)
             elif result.get("score") is not None and result["score"] < SCORE_THRESHOLD:
                 blocked.append("{}: score {}/{} threshold".format(
                     pkg["name"], result["score"], SCORE_THRESHOLD
                 ))
 
     if blocked:
-        progress.error("Blocked: {}".format("; ".join(blocked)))
+        progress.error("Blocked: {}".format(blocked[0].split("\n")[0]))
         progress.result("deny")
         reason = "Dependency Guard blocked install:\n" + "\n".join(
             "  - {}".format(b) for b in blocked

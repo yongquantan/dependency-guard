@@ -12,7 +12,6 @@ keywords = ["security", "supply-chain", "dependencies", "harness", "claude-code"
 
 dependencies = [
     "modal>=0.73",
-    "anthropic>=0.52",
 ]
 
 [project.optional-dependencies]

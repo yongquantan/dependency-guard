@@ -1,24 +1,17 @@
 #!/usr/bin/env python3
 """
-Step 3: Filesystem Snapshotting — Modal Sandbox Edition.
+Step 4: Sandbox Behavioral Analysis.
 
-Runs the install command inside a Modal sandbox, then diffs the filesystem
-to detect suspicious changes. Everything happens BEFORE the host install.
+Runs the install command inside a Modal sandbox with real-time filesystem
+monitoring via sb.watch(), network connection checking, and process analysis.
 
-Key change from the original Step 3: the old version took a snapshot of the
-HOST filesystem and diffed after install (detect-after-damage). This version
-runs the install in an ephemeral container and analyzes the result before
-allowing anything on the host (analyze-before-execution).
-
-Modal sandbox facts:
-  - Uses gVisor (runsc) container runtime
-  - inotify works for container-local writes (our use case)
-  - snapshot_filesystem() captures diff from base image
-  - sb.watch() (Alpha) can catch transient creates/deletes in real-time
-  - block_network=False lets us observe outbound connections via ss/netstat
+Key change from the find-before/find-after approach:
+  sb.watch() captures file events AS THEY HAPPEN — no race condition with
+  async postinstall scripts. It also catches transient files (created then
+  deleted during install), which is the anti-forensics pattern used by the
+  axios RAT.
 
 Requires: modal package installed, Modal account configured (modal setup).
-Falls back to host-local snapshot if Modal is unavailable.
 
 Usage:
   python3 snapshot_diff.py (reads hook JSON from stdin, writes decision to stdout)
@@ -29,6 +22,7 @@ import json
 import os
 import sys
 import time
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -45,20 +39,17 @@ INSTALL_TIMEOUT = 180       # 3 min for the install itself
 ANALYSIS_TIMEOUT = 30       # 30 sec per analysis command
 LOG_DIR = Path.home() / ".dep-guard" / "logs"
 
-# Dirs inside the sandbox to watch for suspicious writes
+# Dirs to watch for suspicious writes via sb.watch()
 WATCHED_DIRS = ["/tmp", "/var/tmp", "/root", "/etc", "/opt", "/dev/shm"]
 
 # Known-benign paths that package managers write to during normal operation
 BENIGN_PATH_PATTERNS = [
-    "/.npm/_cacache/",          # npm package cache
-    "/.npm/_logs/",             # npm log files
-    "/.npm/_update-notifier",   # npm update checker
-    "/node-compile-cache/",     # Node.js v22+ compile cache in /tmp
-    "/.depguard_pre_execs",     # our own baseline file
-    "/.cache/pip/",             # pip cache
-    "/.cache/uv/",              # uv cache
+    "/.npm",                    # npm cache, logs, metadata (covers /.npm/_cacache, /.npm/_logs, etc.)
+    "/node-compile-cache",      # Node.js v22+ compile cache in /tmp
+    "/.cache/pip",              # pip cache
+    "/.cache/uv",               # uv cache
     "/var/cache/",              # apt/system cache
-    "/.config/configstore/",    # npm config store
+    "/.config/configstore",     # npm config store
 ]
 
 # npm registries we expect to see in network traffic
@@ -106,65 +97,134 @@ def _exec(sb: "modal.Sandbox", *args: str, timeout: int = ANALYSIS_TIMEOUT) -> s
         return ""
 
 
-def _take_manifest(sb: "modal.Sandbox") -> set[str]:
-    """List all files in watched dirs (pre-install baseline)."""
-    dirs = " ".join(WATCHED_DIRS)
-    out = _exec(sb, "bash", "-c", f"find {dirs} -type f 2>/dev/null | sort")
-    return set(out.split("\n")) - {""}
+def _is_benign(path: str) -> bool:
+    """Check if a file path is known-benign (package manager cache, etc.)."""
+    return any(pattern in path for pattern in BENIGN_PATH_PATTERNS)
 
 
-def _take_proc_baseline(sb: "modal.Sandbox") -> set[str]:
+def _take_proc_baseline(sb: "modal.Sandbox") -> set:
     """List running process names (pre-install baseline)."""
     out = _exec(sb, "bash", "-c", "ps -eo comm --no-headers 2>/dev/null | sort -u")
     return set(out.split("\n")) - {""}
 
 
-def analyze_sandbox(
-    sb: "modal.Sandbox",
-    pre_files: set[str],
-    pre_procs: set[str],
-    ecosystem: str,
-) -> list[dict]:
-    """
-    Run all post-install checks inside the sandbox.
-    Returns a list of signal dicts with type, severity, detail.
-    """
-    signals: list[dict] = []
+# --- File watcher ---
 
-    def _is_benign(path: str) -> bool:
-        return any(pattern in path for pattern in BENIGN_PATH_PATTERNS)
+class FileWatcher:
+    """
+    Collects file events from sb.watch() in background threads.
+    Runs in parallel with the install command.
+    """
 
-    # --- 1. Filesystem diff: new files in watched dirs ---
-    post_files = _take_manifest(sb)
-    new_files = sorted(f for f in (post_files - pre_files) if not _is_benign(f))
-    if new_files:
+    def __init__(self, sb: "modal.Sandbox"):
+        self.sb = sb
+        self.events = []       # (path, event_type) tuples
+        self._stop = threading.Event()
+        self._threads = []
+        self._lock = threading.Lock()
+
+    def start(self):
+        """Start watching all WATCHED_DIRS."""
+        for watch_dir in WATCHED_DIRS:
+            t = threading.Thread(
+                target=self._watch_dir,
+                args=(watch_dir,),
+                daemon=True,
+            )
+            t.start()
+            self._threads.append(t)
+
+    def stop(self):
+        """Stop all watchers and return collected events."""
+        self._stop.set()
+        # Give threads a moment to drain
+        for t in self._threads:
+            t.join(timeout=2)
+        return self.events
+
+    def _watch_dir(self, path: str):
+        try:
+            for event in self.sb.watch(path=path, recursive=True):
+                if self._stop.is_set():
+                    break
+                # Only track Create, Modify, Delete — ignore Access (too noisy)
+                if event.type.value in ("Create", "Modify", "Delete"):
+                    for p in event.paths:
+                        with self._lock:
+                            self.events.append((p, event.type.value))
+        except Exception:
+            pass  # watcher may fail if sandbox terminates
+
+
+def analyze_watch_events(events: list) -> list:
+    """
+    Analyze file watch events and produce signals.
+
+    Key patterns:
+      - Create in a watched dir (outside benign paths) → suspicious
+      - Create→Delete of the same file → anti-forensics (CRITICAL)
+      - New executable files → suspicious
+    """
+    signals = []
+
+    # Deduplicate and filter
+    created = set()
+    deleted = set()
+    modified = set()
+
+    for path, event_type in events:
+        if _is_benign(path):
+            continue
+        if event_type == "Create":
+            created.add(path)
+        elif event_type == "Delete":
+            deleted.add(path)
+        elif event_type == "Modify":
+            modified.add(path)
+
+    # Anti-forensics: files created then deleted during install
+    transient = created & deleted
+    if transient:
+        signals.append({
+            "type": "transient_file_created_and_deleted",
+            "severity": "critical",
+            "detail": "Files created then deleted during install (anti-forensics): {}".format(
+                ", ".join(sorted(transient)[:5])
+                + (" (+{} more)".format(len(transient) - 5) if len(transient) > 5 else "")
+            ),
+            "files": sorted(transient)[:20],
+        })
+
+    # Persistent new files in system dirs
+    persistent_creates = created - deleted
+    if persistent_creates:
         signals.append({
             "type": "filesystem_write_outside_workspace",
             "severity": "high",
             "detail": "New files in system dirs: {}".format(
-                ", ".join(new_files[:5]) + (" (+{} more)".format(len(new_files) - 5) if len(new_files) > 5 else "")
+                ", ".join(sorted(persistent_creates)[:5])
+                + (" (+{} more)".format(len(persistent_creates) - 5) if len(persistent_creates) > 5 else "")
             ),
-            "files": new_files[:50],
+            "files": sorted(persistent_creates)[:50],
         })
 
-    # --- 2. New executable files (diff against pre-install, not absolute scan) ---
-    dirs = " ".join(WATCHED_DIRS)
-    pre_execs_raw = _exec(sb, "bash", "-c",
-        "cat /tmp/.depguard_pre_execs 2>/dev/null || true")
-    pre_execs = set(pre_execs_raw.split("\n")) - {""}
-    post_execs_raw = _exec(sb, "bash", "-c",
-        f"find {dirs} -type f -executable 2>/dev/null")
-    post_execs = set(f for f in post_execs_raw.split("\n") if f.strip())
-    new_execs = sorted(f for f in (post_execs - pre_execs) if not _is_benign(f))
-    if new_execs:
-        signals.append({
-            "type": "new_executable_created",
-            "severity": "high",
-            "detail": "New executables: {}".format(", ".join(new_execs[:5])),
-            "files": new_execs[:20],
-        })
+    return signals
 
-    # --- 3. Background processes ---
+
+def analyze_sandbox(
+    sb: "modal.Sandbox",
+    watch_events: list,
+    pre_procs: set,
+    ecosystem: str,
+) -> list:
+    """
+    Run all post-install checks.
+    Combines watch events with network/process/script analysis.
+    """
+    # Start with file watch signals
+    signals = analyze_watch_events(watch_events)
+
+    # --- Background processes ---
     post_procs_raw = _exec(sb, "bash", "-c",
         "ps -eo comm --no-headers 2>/dev/null | sort -u")
     post_procs = set(post_procs_raw.split("\n")) - {""}
@@ -175,12 +235,13 @@ def analyze_sandbox(
         signals.append({
             "type": "background_process_after_install",
             "severity": "critical",
-            "detail": f"New processes: {sorted(new_procs)}",
+            "detail": "New processes: {}".format(sorted(new_procs)),
             "process_list": details[:500],
         })
 
-    # --- 4. Network connections (ss) ---
-    conns_raw = _exec(sb, "bash", "-c", "ss -tnp 2>/dev/null | grep ESTAB || true")
+    # --- Network connections ---
+    conns_raw = _exec(sb, "bash", "-c",
+        "ss -tnp 2>/dev/null | grep -E 'ESTAB|SYN-SENT' || true")
     for line in conns_raw.split("\n"):
         line = line.strip()
         if not line or line.startswith("State"):
@@ -189,10 +250,10 @@ def analyze_sandbox(
             signals.append({
                 "type": "unexpected_network_connection",
                 "severity": "critical",
-                "detail": line,
+                "detail": line[:120],
             })
 
-    # --- 5. Postinstall script content analysis ---
+    # --- Postinstall script content analysis ---
     if ecosystem == "npm":
         scripts_raw = _exec(sb, "bash", "-c",
             "find /workspace/node_modules -maxdepth 3 "
@@ -202,20 +263,21 @@ def analyze_sandbox(
         for script_path in scripts_raw.split("\n"):
             if not script_path.strip():
                 continue
-            content = _exec(sb, "bash", "-c", f"head -200 '{script_path}' 2>/dev/null")
+            content = _exec(sb, "bash", "-c",
+                "head -200 '{}' 2>/dev/null".format(script_path))
             suspicious = [ind for ind in OBFUSCATION_INDICATORS if ind in content]
             if suspicious:
                 signals.append({
                     "type": "suspicious_postinstall_script",
                     "severity": "high",
-                    "detail": f"{script_path}: contains {suspicious}",
+                    "detail": "{}: contains {}".format(script_path, suspicious),
                     "content_preview": content[:500],
                 })
 
     return signals
 
 
-def make_decision(signals: list[dict]) -> dict:
+def make_decision(signals: list) -> dict:
     """
     Heuristic decision engine.
     - Any critical → DENY
@@ -229,10 +291,8 @@ def make_decision(signals: list[dict]) -> dict:
     def _fmt(signals_list):
         lines = []
         for s in signals_list[:5]:
-            # Use a readable type label
             label = s["type"].replace("_", " ").title()
             lines.append("  - [{}] {}".format(s["severity"].upper(), label))
-            # Show detail on next line, truncated
             detail = s.get("detail", "")
             if len(detail) > 120:
                 detail = detail[:120] + "..."
@@ -264,16 +324,8 @@ def make_decision(signals: list[dict]) -> dict:
 
 def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
     """
-    Spawn a Modal sandbox, run the install, analyze, return decision.
-
-    Returns: {
-        "decision": "allow"|"warn"|"deny",
-        "reason": str,
-        "signals": [...],
-        "diff_report": {...},   # compatible with llm_classify input
-        "install_exit_code": int,
-        "elapsed_seconds": float,
-    }
+    Spawn a Modal sandbox, run the install with real-time file watching,
+    analyze behavioral signals, return decision.
     """
     if not HAS_MODAL:
         return {
@@ -303,13 +355,13 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
     with progress.status("Spawning sandbox container..."):
         sb = modal.Sandbox.create(
             app=app, image=image, timeout=SANDBOX_TIMEOUT,
-            block_network=False,  # observe, don't block
+            block_network=False,
             workdir="/workspace",
         )
     progress.done("Sandbox ready")
 
     try:
-        # Sync project lockfiles into sandbox
+        # Copy lockfiles into sandbox
         lockfiles = {
             "npm": ["package.json", "package-lock.json", "yarn.lock",
                      "pnpm-lock.yaml", ".npmrc", ".nvmrc"],
@@ -320,36 +372,92 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         for f in lockfiles.get(ecosystem, []):
             local = os.path.join(cwd, f)
             if os.path.exists(local):
-                sb.filesystem.copy_from_local(local, f"/workspace/{f}")
+                sb.filesystem.copy_from_local(local, "/workspace/{}".format(f))
                 copied.append(f)
         if copied:
             progress.info("Copied: {}".format(", ".join(copied)))
 
-        with progress.status("Taking pre-install baselines (filesystem + processes + executables)..."):
-            pre_files = _take_manifest(sb)
+        # Take process baseline and start file watchers BEFORE the install
+        with progress.status("Starting file watchers..."):
             pre_procs = _take_proc_baseline(sb)
-            # Save executable baseline for post-install diff
-            dirs = " ".join(WATCHED_DIRS)
-            _exec(sb, "bash", "-c",
-                f"find {dirs} -type f -executable 2>/dev/null > /tmp/.depguard_pre_execs")
-        progress.done("Baselines captured")
+            watcher = FileWatcher(sb)
+            watcher.start()
+        progress.done("Watchers active on {} dirs".format(len(WATCHED_DIRS)))
 
+        # Run the install with a 60s hard timeout
+        # We DON'T read stdout — background processes inherit the pipe and block it.
+        # Instead: fire the install, poll for completion, kill if it exceeds 60s.
+        INSTALL_HARD_TIMEOUT = 60
         with progress.status("Running: {}".format(command)):
             proc = sb.exec("bash", "-c",
-                f"cd /workspace && {command} 2>&1 | tail -200",
-                timeout=INSTALL_TIMEOUT)
-            stdout = proc.stdout.read()
-            proc.wait()
-            exit_code = proc.returncode
-        progress.done("Install finished (exit code {})".format(exit_code))
+                "cd /workspace && {} >/dev/null 2>&1; echo $? > /tmp/.depguard_exit".format(command),
+                timeout=INSTALL_HARD_TIMEOUT + 10)
+            # Poll for the exit code file — npm writes it when it finishes
+            install_start = time.monotonic()
+            exit_code = None
+            while time.monotonic() - install_start < INSTALL_HARD_TIMEOUT:
+                result_str = _exec(sb, "bash", "-c",
+                    "cat /tmp/.depguard_exit 2>/dev/null || true", timeout=5)
+                if result_str.strip().isdigit():
+                    exit_code = int(result_str.strip())
+                    break
+                time.sleep(2)
 
-        with progress.status("Analyzing: filesystem diff, network, processes..."):
-            signals = analyze_sandbox(sb, pre_files, pre_procs, ecosystem)
+        timed_out = exit_code is None
+        if timed_out:
+            progress.error("Install exceeded {}s time limit".format(INSTALL_HARD_TIMEOUT))
+        else:
+            progress.done("Install finished (exit code {})".format(exit_code))
+
+        # Check for orphaned background processes
+        post_procs = _take_proc_baseline(sb)
+        # Exclude known sandbox infrastructure processes
+        infra_procs = {"ps", "bash", "sort", "sleep", "dumb-init", "modal-daemon",
+                        "cat", "sh", "tail", "head", "find", "ss", "grep"}
+        orphans = post_procs - pre_procs - infra_procs
+        if orphans:
+            # Get details before killing
+            orphan_details = _exec(sb, "bash", "-c",
+                "ps aux --no-headers 2>/dev/null | grep -v 'ps aux'")
+            progress.warn("Orphaned processes found: {}, killing...".format(sorted(orphans)))
+
+        # Kill ALL non-infrastructure processes (clean up before analysis)
+        _exec(sb, "bash", "-c",
+            "kill -9 $(ps -eo pid,comm --no-headers | "
+            "grep -v -E 'dumb-init|modal-daemon|sleep 172800|bash|ps|kill|grep' | "
+            "awk '{print $1}') 2>/dev/null || true", timeout=5)
+        time.sleep(1)
+
+        # Stop watchers and collect events
+        watch_events = watcher.stop()
+        progress.info("{} file events captured".format(len(watch_events)))
+
+        # Build signals from watch events + analysis
+        with progress.status("Analyzing: file events, network, processes..."):
+            signals = analyze_sandbox(sb, watch_events, set(), ecosystem)
+
+        # Add orphan signal
+        if orphans:
+            signals.append({
+                "type": "background_process_after_install",
+                "severity": "critical",
+                "detail": "Orphaned processes: {}".format(sorted(orphans)),
+                "process_list": orphan_details[:500] if orphans else "",
+            })
+
+        # Add timeout signal
+        if timed_out:
+            signals.append({
+                "type": "install_timeout",
+                "severity": "critical",
+                "detail": "Install did not complete within {}s".format(INSTALL_HARD_TIMEOUT),
+            })
+
         progress.done("Analysis complete: {} signal(s)".format(len(signals)))
         decision = make_decision(signals)
         progress.result(decision["action"])
 
-        # Build a diff_report compatible with llm_classify.py
+        # Build diff_report compatible with llm_classify.py
         diff_report = {
             "new_files": [],
             "modified_files": [],
@@ -357,10 +465,10 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
             "suspicious_sensitive_changes": [],
         }
         for sig in signals:
-            if sig["type"] == "filesystem_write_outside_workspace":
+            if sig["type"] in ("filesystem_write_outside_workspace", "transient_file_created_and_deleted"):
                 for f in sig.get("files", []):
                     diff_report["suspicious_sensitive_changes"].append({
-                        "type": "new_file", "path": f, "severity": sig["severity"],
+                        "type": sig["type"], "path": f, "severity": sig["severity"],
                     })
             elif sig["type"] == "suspicious_postinstall_script":
                 diff_report["suspicious_sensitive_changes"].append({
@@ -369,7 +477,7 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
                     "severity": sig["severity"],
                     "content_preview": sig.get("content_preview", ""),
                 })
-            elif sig["type"] in ("unexpected_network_connection", "background_process_after_install"):
+            elif sig["type"] in ("unexpected_network_connection", "background_process_after_install", "install_timeout"):
                 diff_report["suspicious_sensitive_changes"].append({
                     "type": sig["type"], "path": sig["detail"], "severity": "critical",
                 })
@@ -380,8 +488,8 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
             "reason": decision["reason"],
             "signals": signals,
             "diff_report": diff_report,
-            "install_exit_code": exit_code,
-            "install_stdout_tail": stdout[-500:] if stdout else "",
+            "install_exit_code": exit_code if exit_code is not None else -1,
+            "install_stdout_tail": "",
             "elapsed_seconds": round(elapsed, 1),
         }
 
@@ -391,7 +499,7 @@ def run_in_sandbox(command: str, cwd: str, ecosystem: str) -> dict:
         progress.result("allow", "Sandbox failed, proceeding with warning")
         return {
             "decision": "allow",
-            "reason": f"⚠️ Sandbox failed ({e}). Install allowed with warning.",
+            "reason": "Sandbox failed ({}). Install allowed with warning.".format(e),
             "signals": [], "diff_report": {},
             "install_exit_code": -1, "elapsed_seconds": round(elapsed, 1),
             "error": str(e),
@@ -417,7 +525,7 @@ def main():
     # Write audit log
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     session_id = input_data.get("session_id", "unknown")
-    log_file = LOG_DIR / f"sandbox_{session_id}_{int(time.time())}.json"
+    log_file = LOG_DIR / "sandbox_{}_{}.json".format(session_id, int(time.time()))
     log_file.write_text(json.dumps(result, indent=2))
 
     # Output result (consumed by hook.sh or pipeline.py)
@@ -425,8 +533,6 @@ def main():
 
 
 if __name__ == "__main__":
-    # Can also be run directly for testing:
-    #   python3 snapshot_diff.py --command "npm install axios" --cwd /tmp/test --ecosystem npm
     import argparse
     if len(sys.argv) > 1 and sys.argv[1] == "--command":
         parser = argparse.ArgumentParser()

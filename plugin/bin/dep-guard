@@ -4,6 +4,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PIPELINE_DIR="$SCRIPT_DIR/../../steps/06-pipeline"
+PIPELINE_DIR="$SCRIPT_DIR/../../steps/05-pipeline"
 
 exec bash "$PIPELINE_DIR/hook.sh"

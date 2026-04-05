@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$PLUGIN_DIR/../steps/06-pipeline/hook.sh\""
+            "command": "bash \"$PLUGIN_DIR/../steps/05-pipeline/hook.sh\""
           }
         ]
       }

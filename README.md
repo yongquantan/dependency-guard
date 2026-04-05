@@ -1,8 +1,8 @@
 # Dependency Guard: Building a Supply Chain Security Harness for AI Coding Agents
 
-> From raw bash hooks to Modal sandboxes to LLM classification — an educational walkthrough of harness engineering for supply chain defense.
+> From raw bash hooks to Modal sandboxes — an educational walkthrough of harness engineering for supply chain defense.
 
-**TL;DR:** AI coding agents run `npm install` and `pip install` on your machine with your credentials. This repo teaches you how to build a dependency security harness from first principles — intercepting installs, checking reputation, running them inside ephemeral Modal sandboxes for behavioral analysis, and classifying threats with an LLM — all as a PreToolUse hook that runs *before* anything touches your host.
+**TL;DR:** AI coding agents run `npm install` and `pip install` on your machine with your credentials. This repo teaches you how to build a dependency security harness from first principles — intercepting installs, checking reputation via Socket.dev (with malware detection and safe version suggestions), and running them inside ephemeral Modal sandboxes for behavioral analysis — all as a PreToolUse hook that runs *before* anything touches your host.
 
 ---
 
@@ -17,8 +17,7 @@
    - [Step 2: Reputation Gating](#step-2-reputation-gating)
    - [Step 3: Modal Sandbox Basics](#step-3-modal-sandbox-basics)
    - [Step 4: Sandbox Behavioral Analysis](#step-4-sandbox-behavioral-analysis)
-   - [Step 5: LLM-as-Judge Classification](#step-5-llm-as-judge-classification)
-   - [Step 6: The Composed Pipeline](#step-6-the-composed-pipeline)
+   - [Step 5: The Composed Pipeline](#step-5-the-composed-pipeline)
 6. [Cross-Agent Comparison](#cross-agent-comparison)
 7. [Getting Started](#getting-started)
 8. [Architecture](#architecture)
@@ -73,9 +72,8 @@ There are three places you can intervene:
 |-------|-------------|---------|---------|
 | **Pre-install reputation** | Check package score before installing | Known-bad packages, typosquats | Socket.dev, Snyk, npm audit |
 | **Sandbox behavioral analysis** | Run install in ephemeral container, analyze before allowing on host | Zero-day compromises, novel payloads, network exfil, background processes | This repo's core contribution |
-| **LLM classification** | Feed behavioral signals to an LLM for deeper analysis | Obfuscated code, subtle attack patterns that heuristics miss | Elastic's supply-chain-monitor |
 
-Most existing tools cover layer 1 (reputation). **This repo builds layers 2 and 3** — the sandbox + LLM analysis that catches what reputation databases don't know about yet. The key insight: run the install in a disposable container *first*, analyze the behavioral signals, and only allow it on your host if it's clean.
+Most existing tools cover layer 1 (reputation). **This repo builds layer 2** — the sandbox analysis that catches what reputation databases don't know about yet. The key insight: run the install in a disposable container *first*, analyze the behavioral signals, and only allow it on your host if it's clean.
 
 ---
 
@@ -106,12 +104,6 @@ This is the mental model for the whole repo. Each step in the [Building from Pri
 
 ```
 +-----------------------------------------------------+
-|  Layer 3: LLM-as-Judge (Inferential Sensor)         |
-|  "Read these sandbox signals. Is it malicious?"     |
-|  Catches: novel attack patterns, obfuscated code    |
-|  Cost: ~$0.01-0.05 per classification               |
-|  Latency: 2-5s                                      |
-+----------------------------------------------------- +
 |  Layer 2: Sandbox Behavioral Analysis                |
 |  Install in Modal sandbox -> analyze -> decide       |
 |  Catches: unexpected file writes, network calls,    |
@@ -120,9 +112,10 @@ This is the mental model for the whole repo. Each step in the [Building from Pri
 |  Latency: 10-30s                                    |
 +-----------------------------------------------------+
 |  Layer 1: Reputation Gating (Computational Guide)    |
-|  Check Socket.dev / Snyk before install             |
-|  Catches: known-bad packages, typosquats            |
-|  Cost: free tier available                          |
+|  Check Socket.dev score + malware flags              |
+|  Catches: known-bad packages, typosquats             |
+|  Suggests: safe version to use instead               |
+|  Cost: free tier available                           |
 |  Latency: 200-500ms                                 |
 +-----------------------------------------------------+
 |  Layer 0: The Bare Hook (Intercept Point)            |
@@ -133,7 +126,7 @@ This is the mental model for the whole repo. Each step in the [Building from Pri
 +-----------------------------------------------------+
 ```
 
-Each layer is independently useful. Layer 0 + Layer 1 is already a meaningful security posture. Layer 2 catches what Layer 1 misses. Layer 3 reduces false positives from Layer 2.
+Each layer is independently useful. Layer 0 + Layer 1 is already a meaningful security posture. Layer 2 catches what Layer 1 misses (zero-days, packages not yet flagged by Socket.dev).
 
 ---
 
@@ -145,11 +138,10 @@ All steps support **npm, yarn, pnpm, bun** (Node.js) and **pip, pip3, uv** (Pyth
 
 ```
   01 bare-hook         ← Foundation: "here's how hooks work"
-  02 reputation-gate   ← Primitive A: external data (Socket.dev API)
+  02 reputation-gate   ← Primitive A: external data (Socket.dev score + malware flags + safe version)
   03 modal-sandbox     ← Primitive B: isolation (Modal containers)
-  04 sandbox-analysis  ← Builds on 03: adds behavioral analysis inside the sandbox
-  05 llm-classify      ← Builds on 04: adds LLM classification of signals
-  06 pipeline          ← Composes 02 + 04 + 05 into one entry point
+  04 sandbox-analysis  ← Builds on 03: adds sb.watch() behavioral analysis inside the sandbox
+  05 pipeline          ← Composes 02 + 04 into one entry point
 ```
 ---
 
@@ -300,53 +292,15 @@ The decision engine is a heuristic: any critical-severity signal (unexpected net
 
 ---
 
-### Step 5: LLM-as-Judge Classification
+### Step 5: The Composed Pipeline
 
-> `steps/05-llm-classify/` — Feed sandbox signals to Claude for classification. The LLM can upgrade a "warn" to a "deny" or downgrade false positives.
-
-When the sandbox detects signals, the hook extracts the `diff_report` and pipes it to `llm_classify.py` for deeper analysis:
+> `steps/05-pipeline/` — Single entry point that composes reputation + sandbox with fail-safe parsing and structured audit logging.
 
 ```python
-# steps/05-llm-classify/llm_classify.py (core)
+# steps/05-pipeline/pipeline.py (architecture)
 
-CLASSIFICATION_PROMPT = """You are a supply chain security analyst.
-You are reviewing signals detected during a package installation
-that was run inside a sandboxed container. ...
-
-SIGNALS DETECTED:
-{signals}
-
-SUSPICIOUS FILE/PATH CHANGES ({sensitive_count}):
-{sensitive_changes}
-
-INSTALL SCRIPT CONTENT (if found):
-{script_contents}
-
-Respond with ONLY a JSON object:
-{{"verdict": "benign" | "suspicious" | "malicious",
-  "confidence": 0.0,
-  "reasoning": "one sentence explanation",
-  "indicators": ["list", "of", "specific", "concerns"]}}"""
-```
-
-The hook.sh orchestrates all three layers: reputation check, sandbox analysis, then conditional LLM classification only if the sandbox found signals.
-
-**What you learn:** How to add an inferential (LLM-powered) sensor to a harness, how to conditionally escalate from cheap computational checks to expensive LLM calls, and how LLMs can reduce false positives from heuristic-based detection.
-
-**Cost note:** At ~500 tokens per classification using Sonnet, this costs roughly $0.01-0.05 per install. You can skip this layer (`DEP_GUARD_SKIP_LLM=1`) and rely on the sandbox analysis from Step 4 — it catches the most obvious attacks for free.
-
----
-
-### Step 6: The Composed Pipeline
-
-> `steps/06-pipeline/` — Single entry point that composes all layers with fail-safe parsing and structured audit logging.
-
-```python
-# steps/06-pipeline/pipeline.py (architecture)
-
-from reputation_gate import parse_install_command, check_socket_score
+from reputation_gate import parse_install_command, check_socket_score, get_safe_version
 from snapshot_diff import run_in_sandbox
-from llm_classify import classify_diff
 
 def main():
     # 1. Parse the install command
@@ -355,29 +309,25 @@ def main():
     # Fail-safe: if we detect an install but can't parse packages,
     # sandbox it anyway instead of silently disengaging
     if not packages:
-        sys.stderr.write("[dep-guard] WARNING: Could not parse packages\n")
-        sys.stderr.write("[dep-guard] Running sandbox analysis anyway\n")
+        progress.warn("Could not parse packages — running sandbox anyway")
 
     # 2. Layer 1: Reputation gating (fast, cheap)
+    #    - Checks Socket.dev score + /issues endpoint for malware flags
+    #    - If blocked, suggests safe version via npm view
     for pkg in packages:
         result = check_socket_score(pkg["ecosystem"], pkg["name"], pkg["version"])
-        ...
+        if result.get("is_malware"):
+            safe_ver = get_safe_version(pkg["ecosystem"], pkg["name"])
+            # DENY with: "axios@1.14.1 is malware. Use axios@1.14.0 instead."
 
     # 3. Layer 2: Modal sandbox analysis (the main event)
     sandbox_result = run_in_sandbox(command, cwd, ecosystem)
-    ...
 
-    # 4. Layer 3: LLM classification (only if sandbox found signals)
-    if signals and os.environ.get("DEP_GUARD_SKIP_LLM", "") != "1":
-        llm_verdict = classify_diff(diff_report, pkg_name, ecosystem, signals=signals)
-        ...
-
-    # 5. Output decision: ALLOW / WARN / DENY
-    # 6. Write forensic audit log
-    _write_audit(session_id, command, packages, decision, sandbox_result, llm_verdict, start)
+    # 4. Output decision: ALLOW / WARN / DENY
+    # 5. Write forensic audit log
 ```
 
-**What you learn:** How to compose multiple harness layers into a single pipeline, fail-safe design (never silently disengage), and structured audit logging for forensics.
+**What you learn:** How to compose multiple harness layers into a single pipeline, fail-safe design (never silently disengage), and how reputation + sandbox cover different time windows (known threats vs zero-days).
 
 ---
 
@@ -418,9 +368,9 @@ cd dependency-guard
 uv sync
 ```
 
-### Modal setup (required for Steps 03-06)
+### Modal setup (required for Steps 03-05)
 
-Steps 03-06 run installs inside a [Modal](https://modal.com) sandbox — an ephemeral gVisor container that lets you analyze the install *before* anything touches your host. You'll need a Modal account (free tier works).
+Steps 03-05 run installs inside a [Modal](https://modal.com) sandbox — an ephemeral gVisor container that lets you analyze the install *before* anything touches your host. You'll need a Modal account (free tier works).
 
 ```bash
 # Authenticate (opens browser)
@@ -463,13 +413,13 @@ Copy the hook config for your agent into the right location:
 
 **Claude Code** — copy to `.claude/settings.json`:
 ```bash
-cp steps/06-pipeline/claude-hooks.json .claude/settings.json
+cp steps/05-pipeline/claude-hooks.json .claude/settings.json
 ```
 
 **Codex CLI** — copy to `.codex/hooks.json` and enable hooks:
 ```bash
 mkdir -p .codex
-cp steps/06-pipeline/codex-hooks.json .codex/hooks.json
+cp steps/05-pipeline/codex-hooks.json .codex/hooks.json
 # Also add to ~/.codex/config.toml:
 # [features]
 # codex_hooks = true
@@ -490,28 +440,24 @@ PreToolUse Hook
   +-> Parse command (npm/yarn/pnpm/bun/pip/uv)
   |
   +-> Layer 1: Reputation check (Socket.dev)
-  |     +-- score < 60 or critical alerts --> DENY
+  |     +-- malware flag or critical alerts --> DENY + suggest safe version
+  |     +-- score < 60 --> DENY
   |     +-- score >= 60 --> continue
   |
   +-> Layer 2: Spawn Modal sandbox
   |     +-- Copy lockfiles into container
   |     +-- Run install inside sandbox
-  |     +-- Take filesystem baselines (before)
+  |     +-- Start sb.watch() file watchers on /tmp, /root, /etc
   |     +-- Analyze after install:
-  |     |     - Filesystem diff (new files in /tmp, /etc, /root...)
+  |     |     - File watch events (real-time, catches transient files)
   |     |     - Network connections (ss -tnp)
-  |     |     - Background processes (ps)
+  |     |     - Background processes (orphan detection + kill)
   |     |     - Postinstall script content (obfuscation check)
   |     +-- Decision engine:
   |           - Any critical signal --> DENY
   |           - 2+ high signals --> DENY
   |           - 1 high signal --> WARN
   |           - Clean --> continue
-  |
-  +-> Layer 3: LLM classification (optional, only if signals found)
-  |     +-- Feed signals + file contents to Claude
-  |     +-- LLM can upgrade warn -> deny (catches obfuscated attacks)
-  |     +-- LLM can downgrade warn -> allow (reduces false positives)
   |
   +-> Decision: ALLOW / WARN / DENY
   |
@@ -528,52 +474,31 @@ If warned: agent sees systemMessage, can ask user
 ```
 dependency-guard/
 ├── README.md
-├── pyproject.toml                      # Python 3.9+, deps: modal, anthropic
+├── pyproject.toml                      # Python 3.9+, deps: modal
 ├── .env.example                        # Configuration template
 ├── LICENSE                             # MIT
 │
 ├── steps/                              # Educational: build from primitives
 │   ├── 01-bare-hook/                   # Layer 0: intercept and log
-│   │   ├── hook.sh
-│   │   ├── claude-hooks.json
-│   │   └── codex-hooks.json
+│   │   └── hook.sh
 │   │
-│   ├── 02-reputation-gate/             # + Layer 1: Socket.dev gating
+│   ├── 02-reputation-gate/             # + Layer 1: Socket.dev score + malware + safe version
 │   │   ├── hook.sh
-│   │   ├── reputation_gate.py
-│   │   ├── claude-hooks.json
-│   │   └── codex-hooks.json
+│   │   └── reputation_gate.py
 │   │
 │   ├── 03-modal-sandbox/               # + Layer 2a: sandbox pass/fail (no analysis)
 │   │   ├── hook.sh
-│   │   ├── sandbox.py
-│   │   ├── reputation_gate.py
-│   │   ├── claude-hooks.json
-│   │   └── codex-hooks.json
+│   │   └── sandbox.py
 │   │
-│   ├── 04-sandbox-analysis/            # + Layer 2b: full behavioral analysis
+│   ├── 04-sandbox-analysis/            # + Layer 2b: sb.watch() behavioral analysis
 │   │   ├── hook.sh
-│   │   ├── snapshot_diff.py            # Filesystem diff, network, process checks
-│   │   ├── reputation_gate.py
-│   │   ├── claude-hooks.json
-│   │   └── codex-hooks.json
+│   │   └── snapshot_diff.py
 │   │
-│   ├── 05-llm-classify/               # + Layer 3: LLM classification
-│   │   ├── hook.sh
-│   │   ├── llm_classify.py
-│   │   ├── snapshot_diff.py
-│   │   ├── reputation_gate.py
-│   │   ├── claude-hooks.json
-│   │   └── codex-hooks.json
-│   │
-│   └── 06-pipeline/                    # All layers composed
+│   └── 05-pipeline/                    # All layers composed
 │       ├── hook.sh
-│       ├── pipeline.py                 # Single entry point
+│       ├── pipeline.py
 │       ├── reputation_gate.py
-│       ├── snapshot_diff.py
-│       ├── llm_classify.py
-│       ├── claude-hooks.json
-│       └── codex-hooks.json
+│       └── snapshot_diff.py
 │
 ├── plugin/                             # Claude Code plugin packaging
 │   ├── .claude-plugin/
@@ -608,13 +533,10 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `SOCKET_API_TOKEN` | No | (empty) | Socket.dev API token for reputation checks (free tier). Without it, Layer 1 is skipped with a warning. |
-| `ANTHROPIC_API_KEY` | No | (empty) | For LLM classification (Layer 3). Without it, only computational layers run. |
-| `DEP_GUARD_MODEL` | No | `claude-sonnet-4-20250514` | Model used for LLM classification. |
 | `DEP_GUARD_SCORE_THRESHOLD` | No | `60` | Minimum Socket.dev score to allow a package. |
-| `DEP_GUARD_SKIP_LLM` | No | `0` | Set to `1` to disable LLM classification entirely. |
 | `DEP_GUARD_LOG_DIR` | No | `~/.dep-guard/logs` | Directory for audit logs and sandbox results. |
 
-**Python dependencies:** The code uses only stdlib except for `modal` (Steps 03-06) and optionally `anthropic` (used indirectly via raw API calls in Step 05). No heavy frameworks.
+**Python dependencies:** The code uses only stdlib except for `modal` (Steps 03-05). No LLM API keys required. No heavy frameworks.
 
 ---
 
@@ -629,12 +551,12 @@ Everything in the `steps/` directory is educational. The `plugin/` directory pac
 claude --plugin-dir ./plugin
 
 # Or copy the hook config into your project:
-cp steps/06-pipeline/claude-hooks.json .claude/settings.json
+cp steps/05-pipeline/claude-hooks.json .claude/settings.json
 ```
 
 ### Plugin Structure
 
-The plugin wires into the Step 06 pipeline. See `plugin/hooks/hooks.json` for the hook configuration and `plugin/.claude-plugin/plugin.json` for the manifest.
+The plugin wires into the Step 05 pipeline. See `plugin/hooks/hooks.json` for the hook configuration and `plugin/.claude-plugin/plugin.json` for the manifest.
 
 The `supply-chain-review` skill is model-invoked — Claude automatically uses it when you ask about dependency security. The `/dep-audit` command triggers an on-demand security review.
 
@@ -647,7 +569,7 @@ This repo stands on the shoulders of people who caught real attacks and shared t
 - **Joe Desimone (Elastic Security Labs)** — Built the [supply-chain-monitor](https://github.com/elastic/supply-chain-monitor) that caught the axios compromise. The "diff releases + LLM classification" pattern is his. His [write-up](https://www.elastic.co/security-labs/how-we-caught-the-axios-supply-chain-attack) is essential reading.
 - **Callum McMahon (FutureSearch)** — Discovered the litellm compromise while testing a Cursor MCP plugin.
 - **SentinelOne** — Their behavioral AI caught the litellm RAT when Claude Code installed it on a developer's machine, demonstrating exactly why host-level agents need supply chain defenses.
-- **attach-guard** — A Claude Code plugin by Hammad Tariq that gates installs on Socket.dev scores. Covers Layer 1 well. This repo adds Layers 2 and 3. The two are complementary.
+- **attach-guard** — A Claude Code plugin by Hammad Tariq that gates installs on Socket.dev scores. Covers Layer 1 well. This repo adds Layer 2 (sandbox). The two are complementary.
 - **Latio (secure-supply-chain-skills)** — A Claude Code skill for auditing and hardening supply chain configurations. Different focus (repo-level hardening vs. real-time install interception).
 - **Birgitta Böckeler (Thoughtworks)** — The guides/sensors framework from her [harness engineering](https://martinfowler.com/articles/harness-engineering.html) piece directly informed how this repo is structured.
 
