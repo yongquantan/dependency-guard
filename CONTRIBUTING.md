@@ -86,31 +86,26 @@ Please optimize for these qualities:
 Requirements:
 
 - Python 3.9+
+- [uv](https://docs.astral.sh/uv/) (Python package manager)
 - `jq`
-- Modal account and CLI setup if working on sandbox flows
-- Socket.dev token if working on reputation checks
+- [Socket CLI](https://www.npmjs.com/package/@socketsecurity/cli) and account if working on reputation checks
+- [Modal CLI](https://modal.com/docs/guide/modal-user-account-setup) and account if working on sandbox flows
 
 Basic setup:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+uv sync --extra dev
 ```
 
-If you are working on sandbox features:
+Authenticate with the external services via their CLIs:
 
 ```bash
+# Modal (sandbox features — opens browser, stores credentials in ~/.modal.toml)
 modal setup
-```
 
-Optional environment variables:
-
-```bash
-export SOCKET_API_TOKEN="..."
-export MODAL_TOKEN_ID="..."
-export MODAL_TOKEN_SECRET="..."
-export DEP_GUARD_SCORE_THRESHOLD="60"
+# Socket.dev (reputation checks — prompts for API key)
+socket login
+export SOCKET_API_TOKEN="sktsec_your_token_here"  # add to ~/.zshrc for persistence
 ```
 
 ## Running Tests
@@ -118,13 +113,14 @@ export DEP_GUARD_SCORE_THRESHOLD="60"
 Run the test suite:
 
 ```bash
-pytest -q
+uv run pytest -v
 ```
 
-If `ruff` is installed locally:
+Lint and type check:
 
 ```bash
-ruff check .
+uv run ruff check .
+uv run ty check
 ```
 
 You can also manually exercise the step-based hooks from the README examples.

@@ -49,33 +49,41 @@ What the plugin gives you:
 - Keeps forensic logs in `~/.dep-guard/logs/`
 - Adds a `/dep-audit` command and a dependency-security skill inside Claude Code
 
-### Step 1: Get your tokens
+### Prerequisites
 
-You need two free accounts. Do this before installing the plugin.
+You need the following tools installed:
+
+- **Python 3.9+** and [**uv**](https://docs.astral.sh/uv/) (Python package manager)
+- **jq** (JSON processor — `brew install jq` / `apt install jq`)
+- [**Socket CLI**](https://www.npmjs.com/package/@socketsecurity/cli) — `npm install -g @socketsecurity/cli`
+- [**Modal CLI**](https://modal.com/docs/guide/modal-user-account-setup) — `uv tool install modal` or `pip install modal`
+
+### Step 1: Authenticate via CLIs
+
+Both services have free tiers. The CLIs handle token storage automatically — no need to manually copy-paste tokens into your shell profile.
 
 **Socket.dev** (reputation checks):
-1. Go to [socket.dev](https://socket.dev) and sign up (free tier works)
-2. Go to your dashboard -> API Tokens -> Create token
-3. Copy the token (starts with `sktsec_`)
-
-**Modal** (sandbox analysis):
-1. Go to [modal.com](https://modal.com) and sign up (free tier works)
-2. Run `modal token new` in your terminal (or go to Settings -> API Tokens)
-3. Copy the Token ID (starts with `ak-`) and Token Secret (starts with `as-`)
-
-### Step 2: Add tokens to your shell
-
-Add these lines to your `~/.zshrc` (or `~/.bashrc`):
-
 ```bash
-export SOCKET_API_TOKEN="sktsec_your_token_here"
-export MODAL_TOKEN_ID="ak-your_token_id_here"
-export MODAL_TOKEN_SECRET="as-your_token_secret_here"
+socket login
+# Prompts for your API key — grab one from https://socket.dev -> Dashboard -> API Tokens
+# Stores the token locally so you don't have to manage it manually
 ```
 
-Then restart your terminal (or run `source ~/.zshrc`).
+Then add the token to your shell so the plugin can find it:
+```bash
+echo 'export SOCKET_API_TOKEN="sktsec_your_token_here"' >> ~/.zshrc
+```
 
-### Step 3: Install the plugin
+**Modal** (sandbox analysis):
+```bash
+modal setup
+# Opens your browser, authenticates, and stores credentials at ~/.modal.toml
+# No environment variables needed — the Modal SDK reads ~/.modal.toml automatically
+```
+
+> **Why CLIs instead of manual tokens?** `modal setup` opens a browser and handles the entire auth flow in one command — no token IDs or secrets to copy. `socket login` stores your API key locally so the CLI remembers it. Both are faster than navigating dashboards and editing shell profiles.
+
+### Step 2: Install the plugin
 
 Open Claude Code and run these commands:
 
@@ -85,7 +93,7 @@ Open Claude Code and run these commands:
 /reload-plugins
 ```
 
-### Step 4: Test it
+### Step 3: Test it
 
 Ask Claude to install a known-malicious package:
 
@@ -117,7 +125,7 @@ NOTE: As of 5 April 2026 `axios@1.14.1` is pulled from the npm registry. Any dow
    - Layer 1 (reputation): checks Socket.dev for malware flags and score. If blocked, suggests a safe version. Takes ~0.5s.
    - Layer 2 (sandbox): spins up a Modal container, runs the install there, monitors filesystem/network/processes with `sb.watch()`. If clean, allows on host. Takes ~10-20s.
 
-3. **If tokens are missing** — the plugin tells you exactly what to set and where. It won't silently allow unverified installs.
+3. **If tokens are missing** — the plugin tells you exactly what to set up and where. It won't silently allow unverified installs. Run `modal setup` and `socket login` to fix.
 
 ---
 
@@ -384,13 +392,31 @@ def main():
 
 ## Configuration
 
-For local/Codex setup, configuration is via environment variables. Copy `.env.example` to `.env` and fill in the values you need. For the Claude Code plugin, the same runtime values are provided through plugin user config and mapped to environment variables by `plugin/bin/dep-guard`.
+### Authentication
+
+There are two ways to provide credentials, depending on how you're using DepGuard:
+
+| Context | Socket.dev | Modal |
+|---------|-----------|-------|
+| **Claude Code plugin** | `socket login` + export `SOCKET_API_TOKEN` in shell profile, or set via plugin config prompt | `modal setup` (stores credentials in `~/.modal.toml`, auto-detected by the SDK) |
+| **Local dev / Codex hooks** | `export SOCKET_API_TOKEN="..."` in `.env` or shell profile | `modal setup`, or explicit `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` env vars |
+
+The plugin launcher (`plugin/bin/dep-guard`) resolves tokens in this order:
+1. Claude Code plugin user config (`CLAUDE_PLUGIN_OPTION_*`)
+2. Environment variables already set
+3. Shell profile (`~/.zshrc` / `~/.bashrc`) via grep
+
+For Modal, the SDK checks `~/.modal.toml` first (written by `modal setup`), then falls back to `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` env vars. **Most users only need to run `modal setup` once** — no env vars required.
+
+### Environment variables
+
+For local/Codex setup, you can also configure via environment variables. Copy `.env.example` to `.env` and fill in the values you need.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `SOCKET_API_TOKEN` | No | (empty) | Socket.dev API token for reputation checks (free tier). Without it, Layer 1 is skipped with a warning. |
-| `MODAL_TOKEN_ID` | No | (empty) | Modal token ID for sandbox analysis. Required for sandbox-backed verification. |
-| `MODAL_TOKEN_SECRET` | No | (empty) | Modal token secret paired with `MODAL_TOKEN_ID`. |
+| `MODAL_TOKEN_ID` | No | (empty) | Modal token ID for sandbox analysis. Not needed if you ran `modal setup`. |
+| `MODAL_TOKEN_SECRET` | No | (empty) | Modal token secret paired with `MODAL_TOKEN_ID`. Not needed if you ran `modal setup`. |
 | `DEP_GUARD_SCORE_THRESHOLD` | No | `60` | Minimum Socket.dev score to allow a package. |
 | `DEP_GUARD_LOG_DIR` | No | `~/.dep-guard/logs` | Directory for audit logs and sandbox results. |
 
@@ -433,14 +459,21 @@ This is an educational repo first and a tool second. Contributions that improve 
 ```bash
 git clone https://github.com/yongquantan/dependency-guard.git
 cd dependency-guard
-uv sync
+uv sync --extra dev
 
-# Modal setup (required for Steps 03-05)
+# Authenticate with Modal (required for Steps 03-05)
 modal setup
 
+# Authenticate with Socket.dev (required for Step 02+)
+socket login
+export SOCKET_API_TOKEN="sktsec_your_token_here"  # add to ~/.zshrc for persistence
+
 # Run tests
-uv sync --extra dev
 uv run pytest -v
+
+# Lint and type check
+uv run ruff check .
+uv run ty check
 ```
 
 ### Local plugin development
