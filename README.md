@@ -1,3 +1,5 @@
+
+
 # Dependency Guard: A Dependency Security Runtime for AI Coding Agents
 
 > From raw bash hooks to Modal sandboxes — an educational walkthrough of building a dependency security plugin for AI coding agents. Today the production install surface is the Claude Code plugin; Codex CLI hook support is still in progress.
@@ -111,7 +113,7 @@ NOTE: As of 5 April 2026 `axios@1.14.1` is pulled from the npm registry. Any dow
 
 ### What happens under the hood
 
-1. **First session after install** — DepGuard creates a Python venv at `~/.claude/plugins/data/dependency-guard-dependency-guard/.venv` and installs the Modal client. Takes ~30s, happens once.
+1. **First session after install** — DepGuard creates a Python venv at `~/.dep-guard/.venv` and installs the Modal client. Takes ~30s, happens once.
 
 2. **Every `npm install` / `pip install`** — the PreToolUse hook intercepts it:
    - Layer 1 (reputation): checks Socket.dev for malware flags and score. If blocked, suggests a safe version. Takes ~0.5s.
